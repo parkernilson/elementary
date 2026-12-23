@@ -66,6 +66,9 @@ namespace elem
             FloatType max = 0;
         };
 
+        // TODO: This looks empty when exactly 32 readings are waiting, so the newest is missed
+        // https://github.com/parkernilson/elementary/issues/8
+        // Found in https://github.com/parkernilson/elementary/pull/6
         SingleWriterSingleReaderQueue<ValueReadout> readoutQueue;
     };
 
@@ -133,6 +136,9 @@ namespace elem
             FloatType val = 0;
         };
 
+        // TODO: This looks empty when exactly 32 readings are waiting, so the newest is missed
+        // https://github.com/parkernilson/elementary/issues/8
+        // Found in https://github.com/parkernilson/elementary/pull/6
         SingleWriterSingleReaderQueue<ValueReadout> readoutQueue;
         FloatType z = 0;
     };

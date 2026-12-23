@@ -10,6 +10,9 @@ namespace elem::HashUtils {
     static constexpr NodeId kFnvOffsetBasis = 0x811c9dc5;
 
     static NodeId mixNumber(const NodeId seed, const NodeId n) {
+        // TODO: This overflows a signed int, which is undefined behavior
+        // https://github.com/parkernilson/elementary/issues/10
+        // Found in https://github.com/parkernilson/elementary/pull/6
         return (seed ^ n) * 0x01000193;
     }
 

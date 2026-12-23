@@ -3,7 +3,7 @@
 #include <TwoStageFFTConvolver.h>
 
 #include <elem/GraphNode.h>
-#include <elem/SingleWriterSingleReaderQueue.h>
+#include <elem/LatestValue.h>
 
 
 namespace elem
@@ -84,7 +84,7 @@ namespace elem
             }
         }
 
-        SingleWriterSingleReaderQueue<std::shared_ptr<fftconvolver::TwoStageFFTConvolver>> convolverQueue;
+        LatestValue<std::shared_ptr<fftconvolver::TwoStageFFTConvolver>> convolverQueue;
         std::shared_ptr<fftconvolver::TwoStageFFTConvolver> convolver;
 
         std::vector<float> scratchIn;

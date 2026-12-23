@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../GraphNode.h"
-#include "../SingleWriterSingleReaderQueue.h"
+#include "../LatestValue.h"
 #include "../Types.h"
 
 #include "helpers/RefCountedPool.h"
@@ -381,13 +381,13 @@ namespace elem
         using Sequence = std::map<double, FloatType, std::less<double>>;
 
         RefCountedPool<Sequence> seqPool;
-        SingleWriterSingleReaderQueue<std::shared_ptr<Sequence>> seqQueue;
+        LatestValue<std::shared_ptr<Sequence>> seqQueue;
         std::shared_ptr<Sequence> activeSeq;
 
         typename Sequence::iterator prevEvent;
         typename Sequence::iterator nextEvent;
 
-        SingleWriterSingleReaderQueue<SharedResourcePtr> bufferQueue;
+        LatestValue<SharedResourcePtr> bufferQueue;
         SharedResourcePtr activeBuffer;
 
         std::array<detail::BufferReader<float>, 2> readers;

@@ -8,6 +8,7 @@
 #include "DefaultNodeTypes.h"
 #include "GraphNode.h"
 #include "GraphRenderSequence.h"
+#include "LatestValue.h"
 #include "Types.h"
 #include "Value.h"
 #include "JSON.h"
@@ -133,7 +134,7 @@ namespace elem
         std::shared_ptr<GraphRenderSequence<FloatType>> buildRenderSequence();
         void traverse(std::set<NodeId>& visited, std::vector<NodeId>& visitOrder, NodeId const& n);
 
-        SingleWriterSingleReaderQueue<std::shared_ptr<GraphRenderSequence<FloatType>>> rseqQueue;
+        LatestValue<std::shared_ptr<GraphRenderSequence<FloatType>>> rseqQueue;
 
         //==============================================================================
         std::unordered_map<std::string, NodeFactoryFn> nodeFactory;

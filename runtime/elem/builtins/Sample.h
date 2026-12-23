@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../GraphNode.h"
-#include "../SingleWriterSingleReaderQueue.h"
+#include "../LatestValue.h"
 #include "../Types.h"
 
 #include "./helpers/Change.h"
@@ -133,7 +133,7 @@ namespace elem
             }
         }
 
-        SingleWriterSingleReaderQueue<SharedResourcePtr> bufferQueue;
+        LatestValue<SharedResourcePtr> bufferQueue;
         SharedResourcePtr activeBuffer;
 
         Change<FloatType> change;

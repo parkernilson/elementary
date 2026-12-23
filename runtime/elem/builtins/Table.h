@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../GraphNode.h"
-#include "../SingleWriterSingleReaderQueue.h"
+#include "../LatestValue.h"
 #include "../Types.h"
 
 
@@ -71,7 +71,7 @@ namespace elem
             }
         }
 
-        SingleWriterSingleReaderQueue<SharedResourcePtr> bufferQueue;
+        LatestValue<SharedResourcePtr> bufferQueue;
         SharedResourcePtr activeBuffer;
     };
 

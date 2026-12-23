@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../GraphNode.h"
-#include "../SingleWriterSingleReaderQueue.h"
+#include "../LatestValue.h"
 
 #include "helpers/Change.h"
 #include "helpers/RefCountedPool.h"
@@ -162,7 +162,7 @@ namespace elem
         using DelayBuffer = std::vector<FloatType>;
 
         RefCountedPool<DelayBuffer> bufferPool;
-        SingleWriterSingleReaderQueue<std::shared_ptr<DelayBuffer>> bufferQueue;
+        LatestValue<std::shared_ptr<DelayBuffer>> bufferQueue;
         std::shared_ptr<DelayBuffer> activeBuffer;
 
         int writeIndex = 0;
@@ -263,7 +263,7 @@ namespace elem
         using DelayBuffer = std::vector<FloatType>;
 
         RefCountedPool<DelayBuffer> bufferPool;
-        SingleWriterSingleReaderQueue<std::shared_ptr<DelayBuffer>> bufferQueue;
+        LatestValue<std::shared_ptr<DelayBuffer>> bufferQueue;
         std::shared_ptr<DelayBuffer> activeBuffer;
 
         std::atomic<int> length = 0;
