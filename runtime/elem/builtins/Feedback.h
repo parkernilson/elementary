@@ -4,7 +4,7 @@
 
 #include "../AudioBufferResource.h"
 #include "../GraphNode.h"
-#include "../SingleWriterSingleReaderQueue.h"
+#include "../LatestValue.h"
 
 #include "helpers/RefCountedPool.h"
 #include "helpers/BufferUtils.h"
@@ -52,7 +52,7 @@ namespace elem
             elem::util::copy_cast_n(bufferView.data(), numSamples, outputData);
         }
 
-        SingleWriterSingleReaderQueue<SharedResourcePtr> bufferQueue;
+        LatestValue<SharedResourcePtr> bufferQueue;
         SharedResourcePtr activeBuffer;
     };
 
@@ -126,7 +126,7 @@ namespace elem
         }
 
         std::vector<float> delayBuffer;
-        SingleWriterSingleReaderQueue<SharedResourcePtr> tapBufferQueue;
+        LatestValue<SharedResourcePtr> tapBufferQueue;
         SharedResourcePtr activeTapBuffer;
     };
 

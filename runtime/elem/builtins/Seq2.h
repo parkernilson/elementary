@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../GraphNode.h"
-#include "../SingleWriterSingleReaderQueue.h"
+#include "../LatestValue.h"
 
 #include "helpers/Change.h"
 #include "helpers/RefCountedPool.h"
@@ -150,7 +150,7 @@ namespace elem
         using SequenceData = std::vector<FloatType>;
 
         RefCountedPool<SequenceData> sequencePool;
-        SingleWriterSingleReaderQueue<std::shared_ptr<SequenceData>> sequenceQueue;
+        LatestValue<std::shared_ptr<SequenceData>> sequenceQueue;
         std::shared_ptr<SequenceData> activeSequence;
 
         Change<FloatType> change;

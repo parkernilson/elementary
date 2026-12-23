@@ -1,13 +1,12 @@
 #pragma once
 
 #include "../GraphNode.h"
-#include "../SingleWriterSingleReaderQueue.h"
+#include "../LatestValue.h"
 
 #include "helpers/Change.h"
 #include "helpers/RefCountedPool.h"
 
 #include <optional>
-#include <variant>
 
 
 namespace elem
@@ -18,24 +17,10 @@ namespace elem
         using GraphNode<FloatType>::GraphNode;
         using SequenceData = std::map<int32_t, FloatType>;
 
-        // Here we follow a pattern just like the larger GraphRenderer event queue pattern for
-        // moving change events from the non-realtime thread into the realtime thread safely
-        // without locking. We only have two event types: one for new sequence data, and one for
-        // a pair of new loop points. The EmptyEvent primarily just enables default construction
-        // into an event type that is neither of the two we care about.
-        struct EmptyEvent {};
-
-        struct NewSequenceEvent {
-            std::shared_ptr<SequenceData> sequence;
+        struct LoopPoints {
+            int32_t start = -1;
+            int32_t end = -1;
         };
-
-        struct NewLoopPointsEvent {
-            int32_t loopStart;
-            int32_t loopEnd;
-        };
-
-        // Our ChangeEvent union type.
-        using ChangeEvent = std::variant<EmptyEvent, NewSequenceEvent, NewLoopPointsEvent>;
 
         int setProperty(std::string const& key, js::Value const& val) override
         {
@@ -51,17 +36,17 @@ namespace elem
 
             if (key == "loop") {
                 if (val.isNull() || (val.isBool() && !val)) {
-                    changeEventQueue.push(ChangeEvent { NewLoopPointsEvent { -1, -1 } });
+                    loopPointsQueue.push(LoopPoints { -1, -1 });
                 } else {
                     if (!val.isArray())
                         return ReturnCode::InvalidPropertyType();
 
                     auto& points = val.getArray();
 
-                    changeEventQueue.push(ChangeEvent { NewLoopPointsEvent {
+                    loopPointsQueue.push(LoopPoints {
                         static_cast<int32_t>((js::Number) points[0]),
                         static_cast<int32_t>((js::Number) points[1]),
-                    }});
+                    });
                 }
             }
 
@@ -118,7 +103,7 @@ namespace elem
 
                 // Finally, we push our new sequence data into the event
                 // queue for the realtime thread.
-                changeEventQueue.push(ChangeEvent { NewSequenceEvent { std::move(data) } });
+                sequenceQueue.push(std::move(data));
             }
 
             return GraphNode<FloatType>::setProperty(key, val);
@@ -213,22 +198,11 @@ namespace elem
 
             // First order of business: grab the most recent sequence buffer to use if
             // there's anything in the queue
-            if (changeEventQueue.size() > 0) {
-                while (changeEventQueue.size() > 0) {
-                    ChangeEvent nextEvent;
-                    changeEventQueue.pop(nextEvent);
+            if (sequenceQueue.size() > 0 || loopPointsQueue.size() > 0) {
+                sequenceQueue.pop(activeSequence);
 
-                    std::visit([this](auto && evt) {
-                        using EventType = std::decay_t<decltype(evt)>;
-
-                        if constexpr (std::is_same_v<EventType, NewSequenceEvent>) {
-                            activeSequence = std::move(evt.sequence);
-                        }
-
-                        if constexpr (std::is_same_v<EventType, NewLoopPointsEvent>) {
-                            pendingLoopPoints = LoopPoints { evt.loopStart, evt.loopEnd };
-                        }
-                    }, nextEvent);
+                if (LoopPoints points; loopPointsQueue.pop(points)) {
+                    pendingLoopPoints = points;
                 }
 
                 // New sequence, but our internal count state is maintained so we immediately
@@ -236,7 +210,7 @@ namespace elem
                 holdValue = findTickValue(tickTime);
             }
 
-            // If after draining the changeEventQueue we have pending loop points, then here we
+            // If after draining the queues we have pending loop points, then here we
             // consider whether or not to immediately apply them. Generally, if we are already looping
             // and receiving new points, we only want to apply them immediately if !follow. However, regardless
             // of follow behavior, if we aren't already looping then we start immediately.
@@ -335,16 +309,16 @@ namespace elem
         }
 
         RefCountedPool<SequenceData> sequencePool;
-        SingleWriterSingleReaderQueue<ChangeEvent> changeEventQueue;
+
+        // Sequences and loop points change independently, so each needs its own handoff
+        // for the newest of one not to replace the other.
+        LatestValue<std::shared_ptr<SequenceData>> sequenceQueue;
+        LatestValue<LoopPoints> loopPointsQueue;
+
         std::shared_ptr<SequenceData> activeSequence;
 
         Change<FloatType> change;
         Change<FloatType> resetChange;
-
-        struct LoopPoints {
-            int32_t start = -1;
-            int32_t end = -1;
-        };
 
         LoopPoints loopPoints;
         std::optional<LoopPoints> pendingLoopPoints;

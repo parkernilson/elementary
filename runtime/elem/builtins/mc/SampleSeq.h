@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../LatestValue.h"
+
 #include "../helpers/FloatUtils.h"
 #include "../helpers/GainFade.h"
 
@@ -317,13 +319,13 @@ namespace elem
         using Sequence = std::map<double, FloatType, std::less<double>>;
 
         RefCountedPool<Sequence> seqPool;
-        SingleWriterSingleReaderQueue<std::shared_ptr<Sequence>> seqQueue;
+        LatestValue<std::shared_ptr<Sequence>> seqQueue;
         std::shared_ptr<Sequence> activeSeq;
 
         typename Sequence::iterator prevEvent;
         typename Sequence::iterator nextEvent;
 
-        SingleWriterSingleReaderQueue<SharedResourcePtr> bufferQueue;
+        LatestValue<SharedResourcePtr> bufferQueue;
         SharedResourcePtr activeBuffer;
 
         std::array<detail::MCBufferReader<float>, 2> readers;
