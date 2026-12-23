@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "elem/AudioBufferResource.h"
@@ -270,8 +271,10 @@ TEST(LatestValueTests, HoldsOnlyTheNewestValue) {
         elem::LatestValue<int> latest;
         int value = 0;
 
-        for (int i = 1; i <= count; ++i)
-            latest.push(int(i));
+        for (int i = 1; i <= count; ++i) {
+            int next = i;
+            latest.push(std::move(next));
+        }
 
         EXPECT_EQ(latest.size(), 1u);
         EXPECT_TRUE(latest.pop(value));
