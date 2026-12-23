@@ -207,6 +207,9 @@ namespace elem
 
                 // New sequence, but our internal count state is maintained so we immediately
                 // perform a lookup.
+                // TODO: This crashes if we have loop points but no sequence yet
+                // https://github.com/parkernilson/elementary/issues/7
+                // Found in https://github.com/parkernilson/elementary/pull/6
                 holdValue = findTickValue(tickTime);
             }
 

@@ -38,6 +38,10 @@ namespace elem
             }
         }
 
+        // TODO: use_count() doesn't synchronize with the realtime thread dropping its reference,
+        // so reusing an element is a data race
+        // https://github.com/parkernilson/elementary/issues/9
+        // Found in https://github.com/parkernilson/elementary/pull/6
         std::shared_ptr<ElementType> allocate()
         {
             for (size_t i = 0; i < internal.size(); ++i)
