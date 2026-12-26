@@ -77,3 +77,21 @@ test('pipes that form a loop are rejected', async function() {
   // The previous graph keeps playing
   expect(Array.from(processBlocks(core, 1, 1, 0))).toEqual(new Array(32).fill(1));
 });
+
+test('a rejected graph is still rejected or fixed on the next render', async function() {
+  let core = await makeRenderer();
+
+  let graph = (name) => el.add(
+    el.pipeOut({name: 'a'}, el.pipeIn({key: 'k', name})),
+    el.pipeOut({name: 'b'}, el.in({channel: 0})),
+    el.pipeIn({name: 'a'}),
+  );
+
+  await expect(core.render(graph('a'))).rejects.toMatchObject({success: false});
+  await expect(core.render(graph('a'))).rejects.toMatchObject({success: false});
+
+  // This only changes a property, so the roots are the same
+  await core.render(graph('b'));
+  processBlocks(core, 100, 0, 0);
+  expect(Array.from(processBlocks(core, 1, 1, 0))).toEqual(new Array(32).fill(1));
+});

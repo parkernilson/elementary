@@ -186,6 +186,19 @@ namespace elem
             });
         }
 
+        // Adds a node that doesn't run, whose output is the given output of an earlier node
+        void pushAlias(std::shared_ptr<GraphNode<FloatType>>& node, InletConnection const& source, std::vector<OutletConnection> const& outlets)
+        {
+            // Holding the node here keeps it from being garbage collected while it's in use
+            nodeList.push_back(node);
+
+            auto* sourcePtr = bufferMap.at({source.source, source.outletChannel});
+
+            for (size_t i = 0; i < getRequiredOutputChannels(outlets); ++i) {
+                bufferMap.insert({{node->getId(), i}, sourcePtr});
+            }
+        }
+
         void processQueuedEvents(std::function<void(std::string const&, js::Value)>& evtCallback)
         {
             // We don't process events if our root is inactive

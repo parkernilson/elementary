@@ -129,7 +129,7 @@ namespace {
             ASSERT_EQ(renderer.renderGraph(graph, options).result, elem::ReturnCode::Ok());
         }
 
-        void process(Signal<FloatType> const& in0 = constant(FloatType(0)), Signal<FloatType> const& in1 = constant(FloatType(0))) {
+        void process(Signal<FloatType> const& in0 = constant(FloatType(0)), Signal<FloatType> const& in1 = constant(FloatType(0)), int numHostOutputs = numOutputs) {
             FloatType const* inputs[numInputs] {in0.data(), in1.data()};
             FloatType* outputs[numOutputs];
 
@@ -138,7 +138,7 @@ namespace {
             for (int i = 0; i < numOutputs; ++i)
                 outputs[i] = output[i].data();
 
-            runtime->process(inputs, numInputs, outputs, numOutputs, blockSize, nullptr);
+            runtime->process(inputs, numInputs, outputs, numHostOutputs, blockSize, nullptr);
         }
 
         void settle() {
@@ -162,7 +162,6 @@ TEST(PipeTests, PipeInReadsTheSameBlockWithSeveralRoots) {
     Host<> host;
     auto const write = pipeOut("p", input(0));
 
-    // Each root lists the pipeOut first, so it doesn't matter which root runs first
     host.render({
         add({write, probe("first", pipeIn("p"))}),
         add({write, probe("second", pipeIn("p"))}),
@@ -372,7 +371,9 @@ TEST(PipeTests, RejectsARenameThatFormsALoop) {
     for (int attempt = 0; attempt < 2; ++attempt)
         EXPECT_EQ(host.renderer.renderGraph(graph("a")).result, elem::ReturnCode::PipeLoop());
 
+    // The rename isn't heard in the graph that is still playing
     host.process(ramp(1));
+    EXPECT_EQ(host.recorded["read"], ramp(1));
 
     host.render(graph("b"));
     host.process(ramp(2));
@@ -389,6 +390,128 @@ TEST(PipeTests, OldPipeOutStopsRunningAfterItsFade) {
     host.settle();
     host.process(ramp(0));
     EXPECT_EQ(host.recorded.count("source"), 0u);
+}
+
+TEST(PipeTests, ARejectedGraphDoesNotRenameThePlayingPipes) {
+    Host<> host;
+    auto const read = [](std::string name) { return probe("read", elem::lib::pipeIn({"key", name})); };
+
+    host.render({add({read("a"), pipeOut("a", input(0)), pipeOut("b", input(1))})});
+    host.process(ramp(0), ramp(0, -1.0f));
+
+    auto const rejected = Graph{add({read("b"), pipeOut("b", pipeIn("b"))})};
+    EXPECT_EQ(host.renderer.renderGraph(rejected).result, elem::ReturnCode::PipeLoop());
+
+    host.process(ramp(1), ramp(1, -1.0f));
+    EXPECT_EQ(host.recorded["read"], ramp(1));
+}
+
+TEST(PipeTests, PipedAudioFadesOutWithItsGraph) {
+    // The second graph has nothing in common with the first, or reuses the pipe's name
+    for (auto const& next : std::vector<Graph>{{input(1)}, {add({pipeOut("p", input(1)), elem::lib::mul({0.0, input(0)})})}}) {
+        Host<> piped;
+        Host<> direct;
+
+        piped.render({add({pipeOut("p", input(0)), pipeIn("p")})});
+        direct.render({add({0.0, input(0)})});
+
+        for (int i = 0; i < 2 * settleBlocks; ++i) {
+            if (i == settleBlocks) {
+                piped.render(next);
+                direct.render(next);
+            }
+
+            piped.process(constant(1.0f));
+            direct.process(constant(1.0f));
+            EXPECT_EQ(piped.output[0], direct.output[0]) << "block " << i;
+
+            if (i == settleBlocks + 1) {
+                EXPECT_GT(piped.output[0][0], 0.0f);
+                EXPECT_LT(piped.output[0][0], 1.0f);
+            }
+        }
+    }
+}
+
+TEST(PipeTests, FadingPipesKeepTheirSourceThroughSeveralUpdates) {
+    Host<> host;
+    auto const graph = [](int i) -> Graph {
+        auto const suffix = std::to_string(i);
+        return {add({
+            pipeOut("p", elem::lib::mul({double(i), input(0)})),
+            probe("read" + suffix, elem::lib::pipeIn({"key" + suffix, std::string("p")})),
+        })};
+    };
+
+    // Each graph is still fading when the next one arrives
+    for (int i = 1; i <= 4; ++i) {
+        host.render(graph(i), {20, 200});
+        host.process(constant(1.0f));
+
+        for (int k = 1; k <= i; ++k)
+            EXPECT_EQ(host.recorded["read" + std::to_string(k)], constant(float(k))) << "after graph " << i;
+    }
+}
+
+TEST(PipeTests, PipeInIsSilentWhenItReturnsWithoutItsPipeOut) {
+    Host<> host;
+    auto const write = pipeOut("p", input(0));
+    auto const read = probe("read", pipeIn("p"));
+
+    for (auto const& graph : std::vector<Graph>{{add({write, read})}, {write}, {add({0.0, 0.0})}}) {
+        host.render(graph);
+        for (int i = 0; i < settleBlocks; ++i)
+            host.process(constant(5.0f));
+    }
+
+    host.render({read});
+    host.process(constant(5.0f));
+    EXPECT_EQ(host.recorded["read"], constant(0.0f));
+}
+
+TEST(PipeTests, RootsWithoutAnOutputDoNotTakeNodesFromOtherRoots) {
+    // The order of roots once depended on their hashes, so try several
+    for (int i = 0; i < 20; ++i) {
+        Host<> host;
+        auto const name = "p" + std::to_string(i);
+        auto const source = elem::lib::mul({1.0, input(0)});
+        host.render({add({source, pipeOut(name, source)}), pipeIn(name), add({0.0, pipeIn(name)})});
+
+        for (int b = 0; b < settleBlocks; ++b)
+            host.process(constant(1.0f), constant(0.0f), 1);
+
+        EXPECT_EQ(host.output[0], constant(1.0f)) << name;
+    }
+}
+
+TEST(PipeTests, PipeInHandlesChangingBlockSizes) {
+    Host<> host;
+    host.render({add({probe("read", pipeIn("p")), pipeOut("p", input(0))})});
+
+    float value = 1;
+    for (size_t const numSamples : {64, 32, 64, 16, 64}) {
+        auto const in = constant(value);
+        float const* inputs[numInputs] {in.data(), in.data()};
+        std::vector<Signal<float>> out(numOutputs, constant(0.0f));
+        float* outputs[numOutputs] {out[0].data(), out[1].data(), out[2].data()};
+
+        host.runtime->process(inputs, numInputs, outputs, numOutputs, numSamples, nullptr);
+        EXPECT_EQ(host.recorded["read"], Signal<float>(numSamples, value));
+        ++value;
+    }
+}
+
+TEST(PipeTests, PipesInUseSurviveGarbageCollection) {
+    Host<> host;
+    auto const graph = Graph{add({pipeOut("p", input(0)), probe("read", pipeIn("p"))})};
+    host.render(graph);
+    host.process(ramp(0));
+
+    EXPECT_TRUE(host.runtime->gc().empty());
+    EXPECT_EQ(host.renderer.renderGraph(graph).nodesAdded, 0);
+
+    host.process(ramp(1));
+    EXPECT_EQ(host.recorded["read"], ramp(1));
 }
 
 TEST(PipeTests, PipeInReadsTheSameBlockInALoopCutByATap) {

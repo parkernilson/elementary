@@ -115,6 +115,12 @@ class Delegate {
     }
   }
 
+  // Forgets which roots are active, so that the next render activates its roots even if
+  // they're the same as the last ones
+  resetActiveRoots() {
+    this.currentActiveRoots = new Set();
+  }
+
   commitUpdates() {
     this.batch.commitUpdates.push([InstructionTypes.COMMIT_UPDATES]);
   }
@@ -214,6 +220,11 @@ class Renderer {
     const instructions = this._delegate.getPackedInstructions();
 
     return Promise.resolve(this._sendMessage(instructions)).then((result) => {
+      // If the engine rejected the graph, it may not have activated the new roots
+      if (result && result.success === false) {
+        this._delegate.resetActiveRoots();
+      }
+
       // Pack render stats with the result of the message passing
       return {
         result,

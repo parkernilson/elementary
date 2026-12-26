@@ -119,8 +119,8 @@ namespace elem
             // Feedback nodes
             callback("tapIn",           GenericNodeFactory<TapInNode<FloatType>>());
             callback("tapOut",          GenericNodeFactory<TapOutNode<FloatType>>());
-            callback("pipeIn",          GenericNodeFactory<PipeInNode<FloatType>>());
-            callback("pipeOut",         GenericNodeFactory<PipeOutNode<FloatType>>());
+            callback("pipeIn",          GenericNodeFactory<PipeNode<FloatType>>());
+            callback("pipeOut",         GenericNodeFactory<PipeNode<FloatType>>());
 
             // Sample/Buffer nodes
             callback("sample",          GenericNodeFactory<SampleNode<FloatType>>());
