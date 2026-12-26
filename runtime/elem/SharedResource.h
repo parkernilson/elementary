@@ -33,6 +33,10 @@ namespace elem
     class SharedResourceMap {
     private:
         std::unordered_map<std::string, SharedResourcePtr> resources;
+        std::unordered_map<std::string, std::shared_ptr<void>> pipes;
+
+        template <typename MapType>
+        static void pruneUnused(MapType& map);
 
     public:
         SharedResourceMap() = default;
@@ -50,6 +54,14 @@ namespace elem
         // Internal accessor for feedback tap nodes that supports constructing and
         // inserting a default entry
         SharedResourcePtr getTapResource(std::string const& name, std::function<SharedResourcePtr()> makeDefault);
+
+        // Internal accessor for pipe nodes that supports constructing and inserting a
+        // default entry
+        //
+        // Pipes have their own namespace, so a pipe never shares a buffer with a tap or any
+        // other resource of the same name. Every caller must use the same PipeType.
+        template <typename PipeType>
+        std::shared_ptr<PipeType> getPipe(std::string const& name, std::function<std::shared_ptr<PipeType>()> makeDefault);
 
         // Inspecting and clearing entries
         KeyViewType keys();
@@ -90,14 +102,30 @@ namespace elem
         return resource;
     }
 
-    inline void SharedResourceMap::prune() {
-        for (auto it = resources.cbegin(); it != resources.cend(); /* no increment */) {
+    template <typename PipeType>
+    std::shared_ptr<PipeType> SharedResourceMap::getPipe(std::string const& name, std::function<std::shared_ptr<PipeType>()> makeDefault) {
+        auto it = pipes.find(name);
+
+        if (it == pipes.end())
+            it = pipes.emplace(name, makeDefault()).first;
+
+        return std::static_pointer_cast<PipeType>(it->second);
+    }
+
+    template <typename MapType>
+    void SharedResourceMap::pruneUnused(MapType& map) {
+        for (auto it = map.cbegin(); it != map.cend(); /* no increment */) {
             if (it->second.use_count() == 1) {
-                resources.erase(it++);
+                map.erase(it++);
             } else {
                 it++;
             }
         }
+    }
+
+    inline void SharedResourceMap::prune() {
+        pruneUnused(resources);
+        pruneUnused(pipes);
     }
 
     inline typename SharedResourceMap::KeyViewType SharedResourceMap::keys() {

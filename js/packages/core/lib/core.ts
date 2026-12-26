@@ -300,6 +300,27 @@ export function tapOut(
   return createNode("tapOut", props, [resolve(x)]);
 }
 
+// Reads the signal that the pipeOut of the same name writes, in the same block.
+//
+// It has no children, so the nodes that read it keep their state when the pipeOut's
+// input changes. List the pipeOut before anything that reads the pipeIn, as in
+// `el.add(el.pipeOut({name: 'p'}, clock), el.seq2(props, el.pipeIn({name: 'p'}), 0))`,
+// and let every path to the pipeIn go through that parent. Otherwise it may read the
+// previous block.
+export function pipeIn(props: { key?: string; name: string }): NodeRepr_t {
+  return createNode("pipeIn", props, []);
+}
+
+// Writes its input to the pipeIn nodes of the same name, and outputs silence.
+//
+// Use only one pipeOut per name at a time.
+export function pipeOut(
+  props: { key?: string; name: string },
+  x: ElemNode,
+): NodeRepr_t {
+  return createNode("pipeOut", props, [resolve(x)]);
+}
+
 // Analysis
 export function meter(
   props: {
