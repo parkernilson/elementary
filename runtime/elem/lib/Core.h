@@ -317,6 +317,30 @@ namespace elem::lib {
     }
 
     DEFINE_PROPS_STRUCT(
+        PipeProps,
+        key,        std::optional<std::string>,
+        name,       Required<std::string>
+    )
+
+    // Reads the signal that the pipeOut of the same name writes, in the same block.
+    //
+    // It has no children, so the nodes that read it keep their state when the pipeOut's
+    // input changes. List the pipeOut before anything that reads the pipeIn, as in
+    // `add({pipeOut(pipeProps, clock), seq2(seqProps, pipeIn(pipeProps), 0)})`,
+    // and let every path to the pipeIn go through that parent. Otherwise it may read the
+    // previous block.
+    static NodeReprSPtr pipeIn(PipeProps props) {
+        return NodeRepr::createNode("pipeIn", props.takeJsObject(), {});
+    }
+
+    // Writes its input to the pipeIn nodes of the same name, and outputs silence.
+    //
+    // Use only one pipeOut per name at a time.
+    static NodeReprSPtr pipeOut(PipeProps props, ElemNode x) {
+        return NodeRepr::createNode("pipeOut", props.takeJsObject(), {resolve(std::move(x))});
+    }
+
+    DEFINE_PROPS_STRUCT(
         MeterProps,
         key,        std::optional<std::string>,
         name,       std::optional<std::string>
