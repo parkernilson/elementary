@@ -177,16 +177,35 @@ TEST(PipeTests, PipeInReadsTheSameBlockWithSeveralRoots) {
     }
 }
 
-TEST(PipeTests, PipeInReadsThePreviousBlockIfPipeOutIsListedLast) {
-    Host<> host;
-    host.render({add({probe("read", pipeIn("p")), pipeOut("p", input(0))})});
+TEST(PipeTests, PipeInReadsTheSameBlockWhereverPipeOutIs) {
+    auto const write = pipeOut("p", input(0));
+    auto const read = probe("read", pipeIn("p"));
 
-    host.process(ramp(0));
-    EXPECT_EQ(host.recorded["read"], constant(0.0f));
+    for (auto const& graph : std::vector<Graph>{{add({read, write})}, {read, write}, {write, read}, {read, add({0.0, add({0.0, write})})}}) {
+        Host<> host;
+        host.render(graph);
+
+        for (int i = 0; i < 5; ++i) {
+            host.process(ramp(i));
+            EXPECT_EQ(host.recorded["read"], ramp(i)) << "block " << i;
+        }
+    }
+}
+
+TEST(PipeTests, ChainedAndOverlappingPipesReadTheSameBlock) {
+    Host<> host;
+
+    // c depends on a and b, and b depends on a, each listed in the opposite order
+    host.render({
+        probe("c", pipeIn("c")),
+        add({pipeOut("c", add({pipeIn("b"), pipeIn("a")})), probe("b", pipeIn("b"))}),
+        add({pipeOut("b", elem::lib::mul({2.0, pipeIn("a")})), pipeOut("a", input(0))}),
+    });
 
     for (int i = 1; i < 5; ++i) {
-        host.process(ramp(i));
-        EXPECT_EQ(host.recorded["read"], ramp(i - 1)) << "block " << i;
+        host.process(constant(float(i)));
+        EXPECT_EQ(host.recorded["b"], constant(2.0f * i)) << "block " << i;
+        EXPECT_EQ(host.recorded["c"], constant(3.0f * i)) << "block " << i;
     }
 }
 
@@ -234,8 +253,6 @@ TEST(PipeTests, OldSourceDoesNotReachPipeInDuringTheCrossfade) {
     Host<> host;
     auto const graph = [](int channel) -> Graph {
         return {add({
-            // Reads the previous block, so it would notice the old source writing after the new one
-            probe("early", elem::lib::pipeIn({"early", std::string("p")})),
             pipeOut("p", probe("source" + std::to_string(channel), input(channel))),
             probe("read", pipeIn("p")),
         })};
@@ -250,8 +267,6 @@ TEST(PipeTests, OldSourceDoesNotReachPipeInDuringTheCrossfade) {
     for (int i = 0; i < settleBlocks; ++i) {
         host.process(ramp(i), ramp(i, -1.0f));
         EXPECT_EQ(host.recorded["read"], ramp(i, -1.0f)) << "block " << i;
-        if (i > 0)
-            EXPECT_EQ(host.recorded["early"], ramp(i - 1, -1.0f)) << "block " << i;
         numFadingBlocks += host.recorded.count("source0");
     }
 
@@ -277,17 +292,103 @@ TEST(PipeTests, PipeOutIsSilent) {
     }
 }
 
-TEST(PipeTests, SourceThatDependsOnItsOwnPipeInReadsThePreviousBlock) {
-    Host<> host;
-    auto const fedBack = elem::lib::mul({0.5, pipeIn("p")});
-    host.render({add({pipeOut("p", probe("source", add({input(0), fedBack}))), pipeIn("p")})});
+TEST(PipeTests, RejectsPipesThatFormALoop) {
+    std::vector<Graph> const loops {
+        // Directly
+        {pipeOut("p", pipeIn("p"))},
+        // Through other nodes, entered from either end
+        {add({pipeOut("p", add({input(0), pipeIn("p")})), pipeIn("p")})},
+        {add({pipeIn("p"), pipeOut("p", add({input(0), pipeIn("p")}))})},
+        // Through another pipe, in another root
+        {pipeOut("p", pipeIn("q")), add({pipeIn("p"), pipeOut("q", elem::lib::mul({0.5, pipeIn("p")}))})},
+    };
 
-    float expected = 0;
-    for (int i = 0; i < 100; ++i) {
-        host.process(constant(1.0f));
-        expected = 1 + 0.5f * expected;
-        EXPECT_EQ(host.recorded["source"], constant(expected)) << "block " << i;
+    for (size_t i = 0; i < loops.size(); ++i) {
+        SCOPED_TRACE("loop " + std::to_string(i));
+        Host<> host;
+        host.render({probe("playing", input(0))});
+        host.settle();
+
+        // Rendering it again must fail again
+        for (int attempt = 0; attempt < 2; ++attempt)
+            EXPECT_EQ(host.renderer.renderGraph(loops[i]).result, elem::ReturnCode::PipeLoop());
+
+        // The graph that was playing isn't affected, and doesn't fade out
+        for (int b = 0; b < settleBlocks; ++b) {
+            host.process(ramp(b));
+            EXPECT_EQ(host.output[0], ramp(b));
+        }
+
+        // And it's possible to carry on from there
+        host.render({probe("playing", input(0))});
+        host.render({add({probe("read", pipeIn("p")), pipeOut("p", input(1))})});
+        host.process(ramp(0), ramp(1));
+        EXPECT_EQ(host.recorded["read"], ramp(1));
     }
+}
+
+TEST(PipeTests, RejectsPipeOutsWithTheSameName) {
+    Host<> host;
+    host.render({probe("playing", input(0))});
+    host.settle();
+
+    auto const result = host.renderer.renderGraph({pipeOut("p", input(0)), pipeOut("p", input(1))}).result;
+    EXPECT_EQ(result, elem::ReturnCode::DuplicatePipeOut());
+
+    host.process(ramp(0));
+    EXPECT_EQ(host.output[0], ramp(0));
+}
+
+TEST(PipeTests, RenamingAKeyedPipeUpdatesTheOrder) {
+    Host<> host;
+    auto const graph = [](std::string name) -> Graph {
+        return {add({probe("read", elem::lib::pipeIn({"key", name})), pipeOut("a", input(0)), pipeOut("b", input(1))})};
+    };
+
+    host.render(graph("a"));
+    host.process(ramp(0), ramp(0, -1.0f));
+    EXPECT_EQ(host.recorded["read"], ramp(0));
+
+    // This changes a property only, so the roots stay the same
+    EXPECT_EQ(host.renderer.renderGraph(graph("b")).nodesAdded, 0);
+
+    for (int i = 1; i < 5; ++i) {
+        host.process(ramp(i), ramp(i, -1.0f));
+        EXPECT_EQ(host.recorded["read"], ramp(i, -1.0f)) << "block " << i;
+    }
+}
+
+TEST(PipeTests, RejectsARenameThatFormsALoop) {
+    Host<> host;
+    auto const graph = [](std::string name) -> Graph {
+        return {add({pipeOut("a", elem::lib::pipeIn({"key", name})), pipeOut("b", input(0)), probe("read", pipeIn("a"))})};
+    };
+
+    host.render(graph("b"));
+    host.process(ramp(0));
+    EXPECT_EQ(host.recorded["read"], ramp(0));
+
+    // It keeps failing for as long as the loop is there
+    for (int attempt = 0; attempt < 2; ++attempt)
+        EXPECT_EQ(host.renderer.renderGraph(graph("a")).result, elem::ReturnCode::PipeLoop());
+
+    host.process(ramp(1));
+
+    host.render(graph("b"));
+    host.process(ramp(2));
+    EXPECT_EQ(host.recorded["read"], ramp(2));
+}
+
+TEST(PipeTests, OldPipeOutStopsRunningAfterItsFade) {
+    Host<> host;
+    host.render({add({pipeOut("p", probe("source", input(0))), pipeIn("p")})});
+    host.settle();
+
+    // The pipeIn stays in use, but that must not keep its old pipeOut running
+    host.render({add({0.0, pipeIn("p")})});
+    host.settle();
+    host.process(ramp(0));
+    EXPECT_EQ(host.recorded.count("source"), 0u);
 }
 
 TEST(PipeTests, PipeInReadsTheSameBlockInALoopCutByATap) {

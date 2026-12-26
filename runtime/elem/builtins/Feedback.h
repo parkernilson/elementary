@@ -152,13 +152,12 @@ namespace elem
     // the PipeOutNode of the same name.
     //
     // This differs from TapInNode in that it reads the block that was written in the same
-    // render pass, if the PipeOutNode ran first. Nodes run depth first in the order of their
-    // parent's inlets, so that holds if a common parent lists the PipeOutNode before
-    // whatever reads this node, and nothing reaches this node before that parent does.
+    // render pass. The Runtime makes sure that the PipeOutNode runs first, wherever the two
+    // are in the graph, and rejects a graph in which a PipeOutNode depends on its own
+    // PipeInNode. Use taps for feedback.
     //
-    // If this node runs first, as it must when the PipeOutNode's own input depends on it,
-    // it reads the previous block instead. Emits silence if nothing was written since it
-    // last ran, such as after the PipeOutNode was removed.
+    // Emits silence if nothing was written since it last ran, such as after the PipeOutNode
+    // was removed.
     template <typename FloatType>
     struct PipeInNode : public GraphNode<FloatType> {
         using GraphNode<FloatType>::GraphNode;
@@ -241,8 +240,8 @@ namespace elem
                 bufferQueue.pop(activeBuffer);
             }
 
-            // Don't write if our root has become inactive, even if it's still fading out,
-            // because the PipeOutNode that replaced this one may be writing to the same buffer
+            // Don't write if our root has become inactive, even if it's still fading out, so
+            // that the old signal can't reach a PipeInNode that is still in use
             if (ctx.active && ctx.numInputChannels > 0 && activeBuffer && numSamples <= activeBuffer->samples.size()) {
                 std::copy_n(inputData[0], numSamples, activeBuffer->samples.data());
                 activeBuffer->numWrites.fetch_add(1);

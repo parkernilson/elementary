@@ -63,3 +63,17 @@ test('state after pipeIn survives a new source', async function() {
   expect(processBlocks(core, 1, 0, 0)[31]).toBe(before);
   expect(processBlocks(core, 1, 0, 1)[31]).toBe(before + 1);
 });
+
+test('pipes that form a loop are rejected', async function() {
+  let core = await makeRenderer();
+
+  await core.render(el.in({channel: 0}));
+  processBlocks(core, 100, 0, 0);
+
+  await expect(core.render(
+    el.pipeOut({name: 'test'}, el.add(el.in({channel: 0}), el.pipeIn({name: 'test'}))),
+  )).rejects.toMatchObject({success: false});
+
+  // The previous graph keeps playing
+  expect(Array.from(processBlocks(core, 1, 1, 0))).toEqual(new Array(32).fill(1));
+});
