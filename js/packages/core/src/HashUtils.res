@@ -32,6 +32,9 @@ let hashString = (. seed: int, s: string): int => {
   r.contents
 }
 
+// A port keeps its hash when its input changes, see `port` in lib/core.ts
+let hashIncludesChildren = (kind: string): bool => kind !== "port"
+
 @genType
 let hashNode = (. kind: string, props: Js.Dict.t<'a>, children: list<int>): int => {
   let r = hashString(. 0x811c9dc5, kind)
@@ -40,7 +43,7 @@ let hashNode = (. kind: string, props: Js.Dict.t<'a>, children: list<int>): int 
     | _ => hashString(. r, Js.Option.getExn(Js.Json.stringifyAny(props)))
   }
 
-  finalize(Belt.List.reduceU(children, r2, mixNumber))
+  finalize(hashIncludesChildren(kind) ? Belt.List.reduceU(children, r2, mixNumber) : r2)
 }
 
 @genType

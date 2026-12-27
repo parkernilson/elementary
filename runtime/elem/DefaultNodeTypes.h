@@ -87,6 +87,7 @@ namespace elem
 
             // Core nodes
             callback("root",            GenericNodeFactory<RootNode<FloatType>>());
+            callback("port",            GenericNodeFactory<PortNode<FloatType>>());
             callback("const",           GenericNodeFactory<ConstNode<FloatType>>());
             callback("phasor",          GenericNodeFactory<PhasorNode<FloatType, false>>());
             callback("sphasor",         GenericNodeFactory<PhasorNode<FloatType, true>>());
@@ -119,8 +120,6 @@ namespace elem
             // Feedback nodes
             callback("tapIn",           GenericNodeFactory<TapInNode<FloatType>>());
             callback("tapOut",          GenericNodeFactory<TapOutNode<FloatType>>());
-            callback("pipeIn",          GenericNodeFactory<PipeNode<FloatType>>());
-            callback("pipeOut",         GenericNodeFactory<PipeNode<FloatType>>());
 
             // Sample/Buffer nodes
             callback("sample",          GenericNodeFactory<SampleNode<FloatType>>());

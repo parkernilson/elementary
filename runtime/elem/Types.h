@@ -60,8 +60,7 @@ namespace elem
         static int InvariantViolation()         { return 7; }
         static int InvalidInstructionFormat()   { return 8; }
         static int RuntimeExpired()             { return 9; }
-        static int PipeLoop()                   { return 10; }
-        static int DuplicatePipeOut()           { return 11; }
+        static int DuplicatePort()              { return 10; }
 
         static std::string describe (int c) {
             switch (c) {
@@ -86,9 +85,7 @@ namespace elem
                 case 9:
                     return "Runtime expired";
                 case 10:
-                    return "A pipeOut depends on its own pipeIn; use tapOut and tapIn for feedback";
-                case 11:
-                    return "More than one pipeOut has the same name";
+                    return "Two ports have the same name but different inputs";
                 default:
                     return "Return code not recognized";
             }

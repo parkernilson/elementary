@@ -82,6 +82,19 @@ namespace elem
         std::atomic<int> channelIndex = -1;
     };
 
+    // Passes its input through. The Runtime can replace the input while the node is in use.
+    template <typename FloatType>
+    struct PortNode : public GraphNode<FloatType> {
+        using GraphNode<FloatType>::GraphNode;
+
+        void process (BlockContext<FloatType> const& ctx) override {
+            if (ctx.numInputChannels < 1)
+                return (void) std::fill_n(ctx.outputData[0], ctx.numSamples, FloatType(0));
+
+            std::copy_n(ctx.inputData[0], ctx.numSamples, ctx.outputData[0]);
+        }
+    };
+
     template <typename FloatType, bool WithReset = false>
     struct PhasorNode : public GraphNode<FloatType> {
         using GraphNode<FloatType>::GraphNode;

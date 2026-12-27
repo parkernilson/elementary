@@ -130,28 +130,4 @@ namespace elem
         SharedResourcePtr activeTapBuffer;
     };
 
-    // The graph node type for both "pipeOut" and "pipeIn", which send a signal by name to
-    // other parts of the graph in the same block.
-    //
-    // The Runtime does the work when it builds the render sequence: it makes each pipeIn's
-    // output refer to the input of the pipeOut with the same name, and makes that input run
-    // first. So this node only runs as a pipeOut, or as a pipeIn without a pipeOut, and both
-    // are silent.
-    template <typename FloatType>
-    struct PipeNode : public GraphNode<FloatType> {
-        using GraphNode<FloatType>::GraphNode;
-
-        int setProperty(std::string const& key, js::Value const& val) override
-        {
-            if (key == "name" && !val.isString())
-                return ReturnCode::InvalidPropertyType();
-
-            return GraphNode<FloatType>::setProperty(key, val);
-        }
-
-        void process (BlockContext<FloatType> const& ctx) override {
-            std::fill_n(ctx.outputData[0], ctx.numSamples, FloatType(0));
-        }
-    };
-
 } // namespace elem

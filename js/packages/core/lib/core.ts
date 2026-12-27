@@ -300,26 +300,17 @@ export function tapOut(
   return createNode("tapOut", props, [resolve(x)]);
 }
 
-// Reads the signal that the pipeOut of the same name writes, in the same block, wherever
-// the two are in the graph.
+// Passes its input through, and keeps its identity when that input changes.
 //
-// It has no children, so the nodes that read it keep their state when the pipeOut's
-// input changes, as in
-// `el.add(el.pipeOut({name: 'p'}, clock), el.seq2(props, el.pipeIn({name: 'p'}), 0))`.
-// They switch to the new input at once, without a crossfade.
-export function pipeIn(props: { key?: string; name: string }): NodeRepr_t {
-  return createNode("pipeIn", props, []);
-}
-
-// Writes its input to the pipeIn nodes of the same name, and outputs silence.
+// A node normally loses its state when any of its inputs change. A port's identity comes only
+// from its name, so the nodes after it keep their state, as in
+// `el.seq2(props, el.port({name: 'clock'}, clock), el.port({name: 'reset'}, reset))`.
 //
-// Rendering fails if two pipeOuts have the same name, or if one depends on its own pipeIn.
-// Use tapOut and tapIn for feedback.
-export function pipeOut(
-  props: { key?: string; name: string },
-  x: ElemNode,
-): NodeRepr_t {
-  return createNode("pipeOut", props, [resolve(x)]);
+// The new input is heard at once, without a crossfade, so this suits clocks, gates and other
+// control signals better than audio. Rendering fails if two ports have the same name but
+// different inputs.
+export function port(props: { name: string }, x: ElemNode): NodeRepr_t {
+  return createNode("port", props, [resolve(x)]);
 }
 
 // Analysis

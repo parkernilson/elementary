@@ -317,28 +317,21 @@ namespace elem::lib {
     }
 
     DEFINE_PROPS_STRUCT(
-        PipeProps,
-        key,        std::optional<std::string>,
+        PortProps,
         name,       Required<std::string>
     )
 
-    // Reads the signal that the pipeOut of the same name writes, in the same block, wherever
-    // the two are in the graph.
+    // Passes its input through, and keeps its identity when that input changes.
     //
-    // It has no children, so the nodes that read it keep their state when the pipeOut's
-    // input changes, as in
-    // `add({pipeOut(pipeProps, clock), seq2(seqProps, pipeIn(pipeProps), 0)})`.
-    // They switch to the new input at once, without a crossfade.
-    static NodeReprSPtr pipeIn(PipeProps props) {
-        return NodeRepr::createNode("pipeIn", props.takeJsObject(), {});
-    }
-
-    // Writes its input to the pipeIn nodes of the same name, and outputs silence.
+    // A node normally loses its state when any of its inputs change. A port's identity comes only
+    // from its name, so the nodes after it keep their state, as in
+    // `seq2(seqProps, port({"clock"}, clock), port({"reset"}, reset))`.
     //
-    // Rendering fails if two pipeOuts have the same name, or if one depends on its own pipeIn.
-    // Use tapOut and tapIn for feedback.
-    static NodeReprSPtr pipeOut(PipeProps props, ElemNode x) {
-        return NodeRepr::createNode("pipeOut", props.takeJsObject(), {resolve(std::move(x))});
+    // The new input is heard at once, without a crossfade, so this suits clocks, gates and other
+    // control signals better than audio. Rendering fails if two ports have the same name but
+    // different inputs.
+    static NodeReprSPtr port(PortProps props, ElemNode x) {
+        return NodeRepr::createNode("port", props.takeJsObject(), {resolve(std::move(x))});
     }
 
     DEFINE_PROPS_STRUCT(

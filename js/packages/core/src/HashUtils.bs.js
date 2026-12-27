@@ -26,11 +26,17 @@ function hashString(seed, s) {
   return r;
 }
 
+function hashIncludesChildren(kind) {
+  return kind !== "port";
+}
+
 function hashNode(kind, props, children) {
   var r = hashString(-2128831035, kind);
   var k = Js_dict.get(props, "key");
   var r2 = k !== undefined && Js_types.test(k, /* String */4) ? hashString(r, k) : hashString(r, Js_option.getExn(JSON.stringify(props)));
-  return Belt_List.reduceU(children, r2, mixNumber) & 2147483647;
+  return (
+          hashIncludesChildren(kind) ? Belt_List.reduceU(children, r2, mixNumber) : r2
+        ) & 2147483647;
 }
 
 function hashMemoInputs(props, children) {
@@ -43,6 +49,7 @@ export {
   finalize ,
   mixNumber ,
   hashString ,
+  hashIncludesChildren ,
   hashNode ,
   hashMemoInputs ,
 }

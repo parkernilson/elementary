@@ -38,11 +38,18 @@ namespace elem::HashUtils {
         return n & 0x7fffffff;
     }
 
+    // A port keeps its hash when its input changes, see elem::lib::port
+    static bool hashIncludesChildren(std::string const &kind) {
+        return kind != "port";
+    }
+
     static NodeId hashNode(std::string const &kind, const js::Object &props, const std::vector<NodeId> &children) {
         NodeId r = hashString(kFnvOffsetBasis, kind);
         r = hashProps(r, props);
-        for (const auto child: children) {
-            r = mixNumber(r, child);
+        if (hashIncludesChildren(kind)) {
+            for (const auto child: children) {
+                r = mixNumber(r, child);
+            }
         }
         // TODO: Why do we use signed int but ensure it's always positive with finalHash?
         return finalizeHash(r);

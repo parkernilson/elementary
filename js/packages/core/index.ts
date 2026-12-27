@@ -46,6 +46,7 @@ const InstructionTypes = {
   SET_PROPERTY: 3,
   ACTIVATE_ROOTS: 4,
   COMMIT_UPDATES: 5,
+  SET_CHILD: 6,
 };
 
 // A default render delegate which batches instruction sets while recording
@@ -77,6 +78,7 @@ class Delegate {
     this.batch = {
       createNode: [],
       appendChild: [],
+      setChild: [],
       setProperty: [],
       activateRoots: [],
       commitUpdates: [],
@@ -93,6 +95,12 @@ class Delegate {
   appendChild(parentHash, childHash, childOutputChannel) {
     this.edgesAdded++;
     this.batch.appendChild.push([InstructionTypes.APPEND_CHILD, parentHash, childHash, childOutputChannel]);
+  }
+
+  // Sets the input of a port. This is sent on every render, and the engine ignores it if
+  // the input is already connected.
+  setChild(portHash, childHash, childOutputChannel) {
+    this.batch.setChild.push([InstructionTypes.SET_CHILD, portHash, childHash, childOutputChannel]);
   }
 
   setProperty(hash, key, value) {
@@ -115,12 +123,6 @@ class Delegate {
     }
   }
 
-  // Forgets which roots are active, so that the next render activates its roots even if
-  // they're the same as the last ones
-  resetActiveRoots() {
-    this.currentActiveRoots = new Set();
-  }
-
   commitUpdates() {
     this.batch.commitUpdates.push([InstructionTypes.COMMIT_UPDATES]);
   }
@@ -129,6 +131,7 @@ class Delegate {
     return [
       ...this.batch.createNode,
       ...this.batch.appendChild,
+      ...this.batch.setChild,
       ...this.batch.setProperty,
       ...this.batch.activateRoots,
       ...this.batch.commitUpdates,
@@ -220,11 +223,6 @@ class Renderer {
     const instructions = this._delegate.getPackedInstructions();
 
     return Promise.resolve(this._sendMessage(instructions)).then((result) => {
-      // If the engine rejected the graph, it may not have activated the new roots
-      if (result && result.success === false) {
-        this._delegate.resetActiveRoots();
-      }
-
       // Pack render stats with the result of the message passing
       return {
         result,

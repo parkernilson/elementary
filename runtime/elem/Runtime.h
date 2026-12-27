@@ -8,6 +8,7 @@
 #include "DefaultNodeTypes.h"
 #include "GraphNode.h"
 #include "GraphRenderSequence.h"
+#include "HashUtils.h"
 #include "LatestValue.h"
 #include "Types.h"
 #include "Value.h"
@@ -32,6 +33,7 @@ namespace elem
         SET_PROPERTY = 3,
         ACTIVATE_ROOTS = 4,
         COMMIT_UPDATES = 5,
+        SET_CHILD = 6,
     };
 
     // The Runtime is the primary interface for embedding the Elementary engine within
@@ -127,33 +129,16 @@ namespace elem
         int createNode(js::Value const& nodeId, js::Value const& type);
         int setProperty(js::Value const& nodeId, js::Value const& prop, js::Value const& v);
         int appendChild(js::Value const& parentId, js::Value const& childId, js::Value const& childOutputChannel);
+        int setChild(js::Value const& portId, js::Value const& childId, js::Value const& childOutputChannel);
         int activateRoots(js::Array const& v);
+
+        // Connects each port to its new input, and returns whether any of them changed
+        bool applyPortInputs();
 
         BufferAllocator<FloatType> bufferAllocator;
         std::shared_ptr<GraphRenderSequence<FloatType>> rtRenderSeq;
-
-        // Returns the given roots and every node that they depend on
-        std::set<NodeId> collectNodes(std::set<NodeId> const& roots);
-
-        // Maps each pipeIn to the pipeOut that it reads
-        using PipeSources = std::unordered_map<NodeId, NodeId>;
-
-        // The pipe sources in the newest render sequence
-        PipeSources pipeSources;
-
-        // Finds the pipe sources in the graph under the given roots, or returns an error if
-        // there is no order in which every pipeOut runs before its pipeIns
-        int findPipeSources(std::set<NodeId> const& roots, PipeSources& sources);
-        bool hasLoop(PipeSources const& sources, std::set<NodeId>& visiting, std::set<NodeId>& done, NodeId const& n);
-
-        int updatePipeSources();
-
         std::shared_ptr<GraphRenderSequence<FloatType>> buildRenderSequence();
         void traverse(std::set<NodeId>& visited, std::vector<NodeId>& visitOrder, NodeId const& n);
-
-        // Stays set until a render sequence is built, so that a commit which failed doesn't
-        // look like it succeeded the next time
-        bool shouldRebuild = false;
 
         LatestValue<std::shared_ptr<GraphRenderSequence<FloatType>>> rseqQueue;
 
@@ -167,6 +152,10 @@ namespace elem
         };
 
         std::unordered_map<NodeId, GraphEntry> nodeTable;
+
+        // The port inputs set by the current batch of instructions. These wait for the commit
+        // because, unlike the other instructions, they change nodes that may be in use.
+        std::unordered_map<NodeId, InletConnection> pendingPortInputs;
 
         std::set<NodeId> currentRoots;
         RefCountedPool<GraphRenderSequence<FloatType>> renderSeqPool;
@@ -194,6 +183,11 @@ namespace elem
     template <typename FloatType>
     int Runtime<FloatType>::applyInstructions(elem::js::Array const& batch)
     {
+        bool shouldRebuild = false;
+
+        // Drop anything left from a batch that failed
+        pendingPortInputs.clear();
+
         // TODO: For correct transaction semantics here, we should createNode into a separate
         // map that only gets merged into the actual nodeMap on commitUpdaes
         for (auto& next : batch) {
@@ -218,18 +212,20 @@ namespace elem
                 case RuntimeInstructionType::APPEND_CHILD:
                     res = appendChild(ar[1], ar[2], ar[3]);
                     break;
+                case RuntimeInstructionType::SET_CHILD:
+                    res = setChild(ar[1], ar[2], ar[3]);
+                    break;
                 case RuntimeInstructionType::ACTIVATE_ROOTS:
                     res = activateRoots(ar[1]);
                     shouldRebuild = true;
                     break;
                 case RuntimeInstructionType::COMMIT_UPDATES:
-                    if (shouldRebuild) {
-                        res = updatePipeSources();
+                    if (applyPortInputs()) {
+                        shouldRebuild = true;
+                    }
 
-                        if (res == ReturnCode::Ok()) {
-                            rseqQueue.push(buildRenderSequence());
-                            shouldRebuild = false;
-                        }
+                    if (shouldRebuild) {
+                        rseqQueue.push(buildRenderSequence());
                     }
                     break;
                 default:
@@ -303,6 +299,21 @@ namespace elem
                     }
                 }
 
+                // A node that's still in use normally keeps its children in use too. But a port
+                // may be held only by an old render sequence, which has the input it had then
+                // and not the one that it was given last.
+                for (auto& outlet : entry.outlets) {
+                    if (auto parent = nodeTable.find(outlet.destination); parent != nodeTable.end()) {
+                        auto& inlets = parent->second.inlets;
+                        inlets.erase(
+                            std::remove_if(inlets.begin(), inlets.end(), [id = nodeId](auto const& inlet) {
+                                return inlet.source == id;
+                            }),
+                            inlets.end()
+                        );
+                    }
+                }
+
                 it = nodeTable.erase(it);
             } else {
                 it++;
@@ -371,14 +382,7 @@ namespace elem
         // This is intentionally called on the non-realtime thread. It is the job
         // of the GraphNode to ensure thread safety between calls to setProperty
         // and calls to its own proces function
-        auto& node = nodeTable.at(nodeId).node;
-
-        // The render sequence depends on the names of the pipes, and a keyed node can be renamed
-        // without any change to the roots
-        if (prop == "name" && (node->getKind() == "pipeIn" || node->getKind() == "pipeOut"))
-            shouldRebuild = true;
-
-        return node->setProperty(prop, v, sharedResourceMap);
+        return nodeTable.at(nodeId).node->setProperty(prop, v, sharedResourceMap);
     }
 
     template <typename FloatType>
@@ -415,23 +419,79 @@ namespace elem
     }
 
     template <typename FloatType>
-    int Runtime<FloatType>::activateRoots(js::Array const& roots)
+    int Runtime<FloatType>::setChild(js::Value const& a1, js::Value const& a2, js::Value const& a3)
     {
-        // Check the pipes before changing any roots, so that the current graph keeps playing
-        // if we reject the new one
-        std::set<NodeId> incoming;
+        if (!a1.isNumber() || !a2.isNumber() || !a3.isNumber())
+            return ReturnCode::InvalidInstructionFormat();
 
-        for (auto const& v : roots)
-        {
-            if (v.isNumber() && nodeTable.count(static_cast<int32_t>((js::Number) v)) > 0)
-                incoming.insert(static_cast<int32_t>((js::Number) v));
+        auto const portId = static_cast<int32_t>((js::Number) a1);
+        auto const childId = static_cast<int32_t>((js::Number) a2);
+        auto const childOutputChannel = static_cast<int32_t>((js::Number) a3);
+
+        ELEM_DBG("[Native] setChild " << nodeIdToHex(childId) << ":" << childOutputChannel << " of port " << nodeIdToHex(portId));
+
+        auto const port = nodeTable.find(portId);
+
+        if (port == nodeTable.end() || nodeTable.find(childId) == nodeTable.end())
+            return ReturnCode::NodeNotFound();
+
+        // The hash of any other type of node depends on its children
+        if (HashUtils::hashIncludesChildren(port->second.node->getKind()))
+            return ReturnCode::InvariantViolation();
+
+        pendingPortInputs.insert_or_assign(portId, InletConnection {
+            childId,
+            static_cast<size_t>(childOutputChannel),
+        });
+
+        return ReturnCode::Ok();
+    }
+
+    template <typename FloatType>
+    bool Runtime<FloatType>::applyPortInputs()
+    {
+        bool changed = false;
+
+        for (auto const& [portId, input] : pendingPortInputs) {
+            auto& inlets = nodeTable.at(portId).inlets;
+
+            if (!inlets.empty()) {
+                auto const& current = inlets.front();
+
+                if (current.source == input.source && current.outletChannel == input.outletChannel)
+                    continue;
+
+                auto& outlets = nodeTable.at(current.source).outlets;
+                outlets.erase(
+                    std::remove_if(outlets.begin(), outlets.end(), [id = portId](auto const& outlet) {
+                        return outlet.destination == id;
+                    }),
+                    outlets.end()
+                );
+            }
+
+            inlets.assign(1, input);
+            nodeTable.at(input.source).outlets.push_back({portId, input.outletChannel});
+            changed = true;
         }
 
-        PipeSources incomingSources;
+        pendingPortInputs.clear();
 
-        if (auto const res = findPipeSources(incoming, incomingSources); res != ReturnCode::Ok())
-            return res;
+        // The new render sequence doesn't need the roots that have finished fading out. If the
+        // active roots stay the same then nothing else drops these, and they'd never be collected.
+        if (changed) {
+            for (auto it = currentRoots.begin(); it != currentRoots.end(); /* no increment */) {
+                auto const root = std::dynamic_pointer_cast<RootNode<FloatType>>(nodeTable.at(*it).node);
+                it = (root && !root->stillRunning()) ? currentRoots.erase(it) : std::next(it);
+            }
+        }
 
+        return changed;
+    }
+
+    template <typename FloatType>
+    int Runtime<FloatType>::activateRoots(js::Array const& roots)
+    {
         // Populate and activate from the incoming event
         std::set<NodeId> active;
 
@@ -585,113 +645,6 @@ namespace elem
 
     //==============================================================================
     template <typename FloatType>
-    std::set<NodeId> Runtime<FloatType>::collectNodes(std::set<NodeId> const& roots) {
-        std::set<NodeId> nodes;
-        std::vector<NodeId> stack(roots.begin(), roots.end());
-
-        while (!stack.empty()) {
-            auto const n = stack.back();
-            stack.pop_back();
-
-            if (!nodes.insert(n).second)
-                continue;
-
-            for (auto const& inlet : nodeTable.at(n).inlets)
-                stack.push_back(inlet.source);
-        }
-
-        return nodes;
-    }
-
-    template <typename FloatType>
-    int Runtime<FloatType>::findPipeSources(std::set<NodeId> const& roots, PipeSources& sources) {
-        std::unordered_map<std::string, NodeId> pipeOuts;
-        std::vector<std::pair<NodeId, std::string>> pipeIns;
-
-        for (auto const& n : collectNodes(roots)) {
-            auto& node = nodeTable.at(n).node;
-            auto const kind = node->getKind();
-
-            if (kind == "pipeIn" || kind == "pipeOut") {
-                auto const name = node->getPropertyWithDefault("name", js::Value());
-
-                // A pipe without a name isn't connected to anything
-                if (name.isString()) {
-                    if (kind == "pipeIn")
-                        pipeIns.push_back({n, (js::String) name});
-                    else if (!pipeOuts.emplace((js::String) name, n).second)
-                        return ReturnCode::DuplicatePipeOut();
-                }
-            }
-        }
-
-        for (auto const& [n, name] : pipeIns) {
-            if (auto it = pipeOuts.find(name); it != pipeOuts.end())
-                sources.insert({n, it->second});
-        }
-
-        std::set<NodeId> visiting;
-        std::set<NodeId> done;
-
-        // A loop must go through a pipe, so there's no need to start from any other node
-        for (auto const& [n, source] : sources) {
-            if (hasLoop(sources, visiting, done, n))
-                return ReturnCode::PipeLoop();
-        }
-
-        return ReturnCode::Ok();
-    }
-
-    template <typename FloatType>
-    bool Runtime<FloatType>::hasLoop(PipeSources const& sources, std::set<NodeId>& visiting, std::set<NodeId>& done, NodeId const& n) {
-        if (done.count(n) > 0)
-            return false;
-
-        if (!visiting.insert(n).second)
-            return true;
-
-        for (auto const& inlet : nodeTable.at(n).inlets) {
-            if (hasLoop(sources, visiting, done, inlet.source))
-                return true;
-        }
-
-        if (auto it = sources.find(n); it != sources.end() && hasLoop(sources, visiting, done, it->second))
-            return true;
-
-        done.insert(n);
-        return false;
-    }
-
-    template <typename FloatType>
-    int Runtime<FloatType>::updatePipeSources() {
-        std::set<NodeId> activeRoots;
-
-        for (auto const& n : currentRoots) {
-            if (nodeTable.at(n).node->getPropertyWithDefault("active", (js::Boolean) false))
-                activeRoots.insert(n);
-        }
-
-        PipeSources updated;
-
-        if (auto const res = findPipeSources(activeRoots, updated); res != ReturnCode::Ok())
-            return res;
-
-        // A pipeIn that is only in a graph that's fading out keeps the pipeOut it already had,
-        // so that it fades with its signal intact. These can't form a loop, because each pair
-        // was last active in the same graph, or its pipeOut was active for longer.
-        auto const activeNodes = collectNodes(activeRoots);
-        auto const allNodes = collectNodes(currentRoots);
-
-        for (auto const& [n, source] : pipeSources) {
-            if (activeNodes.count(n) == 0 && allNodes.count(n) > 0 && allNodes.count(source) > 0)
-                updated.insert({n, source});
-        }
-
-        pipeSources = std::move(updated);
-        return ReturnCode::Ok();
-    }
-
-    template <typename FloatType>
     void Runtime<FloatType>::traverse(std::set<NodeId>& visited, std::vector<NodeId>& visitOrder, NodeId const& n) {
         // If we've already visited this node, skip
         if (visited.count(n) > 0)
@@ -704,10 +657,6 @@ namespace elem
             auto const& connection = children.at(i);
             traverse(visited, visitOrder, connection.source);
         }
-
-        // A pipeIn has no inlets, but its pipeOut must still run first
-        if (auto it = pipeSources.find(n); it != pipeSources.end())
-            traverse(visited, visitOrder, it->second);
 
         visitOrder.push_back(n);
         visited.insert(n);
@@ -754,17 +703,6 @@ namespace elem
             }
         }
 
-        // A root is skipped if the host has no output for its channel. Visiting the lowest channels
-        // first means that a skipped root never holds a node that a root with an output needs.
-        sortedRoots.sort([](auto const& a, auto const& b) {
-            auto const order = [](auto const& root) {
-                auto const isActive = root->getPropertyWithDefault("active", (js::Boolean) false);
-                return std::make_pair(!isActive, static_cast<size_t>(root->getChannelNumber()));
-            };
-
-            return order(a) < order(b);
-        });
-
         for (auto& ptr : sortedRoots) {
             RootRenderSequence<FloatType> rrs(rseq->bufferMap, ptr);
 
@@ -773,13 +711,6 @@ namespace elem
 
             std::for_each(visitOrder.begin(), visitOrder.end(), [&](NodeId const& nid) {
                 auto& entry = nodeTable.at(nid);
-
-                if (auto it = pipeSources.find(nid); it != pipeSources.end()) {
-                    auto const& sourceInlets = nodeTable.at(it->second).inlets;
-
-                    if (!sourceInlets.empty())
-                        return rrs.pushAlias(entry.node, sourceInlets.front(), entry.outlets);
-                }
 
                 rrs.push(bufferAllocator, entry.node, entry.inlets, entry.outlets);
             });
