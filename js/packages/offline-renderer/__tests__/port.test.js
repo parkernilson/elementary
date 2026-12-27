@@ -74,6 +74,9 @@ test('ports with the same name and different inputs are rejected', async functio
   await expect(core.render(el.add(port(0), port(1)))).rejects.toThrow('same name');
   await expect(core.render(el.port({name: 'p'}, el.mul(2, port(0))))).rejects.toThrow('same name');
 
+  // The parents of these ports hash the same
+  await expect(core.render(el.add(el.sin(port(0)), el.sin(port(1))))).rejects.toThrow('same name');
+
   // The previous graph keeps playing, and rendering still works
   expect(Array.from(processBlocks(core, 1, 1, 0))).toEqual(new Array(32).fill(1));
   await core.render(port(1));

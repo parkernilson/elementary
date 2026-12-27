@@ -62,20 +62,13 @@ let mount = (delegate: RenderDelegate.t, node: NodeRepr.t) => {
   }
 }
 
-// Whether two nodes with the same hash have the same children, which can only fail for ports
-let hasSamePortInput = (a: NodeRepr.t, b: NodeRepr.t): bool => {
-  HashUtils.hashIncludesChildren(a.kind) ||
-  Belt.List.eq(a.children, b.children, (x, y) =>
-    x.hash === y.hash && x.outputChannel === y.outputChannel
-  )
-}
-
 // Collects each distinct node in the graph, in pre-order
 let rec collect = (nodes: Map.t<int, NodeRepr.t>, ns: list<NodeRepr.t>) => {
   switch ns {
   | list{} => ()
   | list{n, ...rest} if Map.has(nodes, n.hash) => {
-      if !hasSamePortInput(Map.get(nodes, n.hash), n) {
+      // This can only differ if a port has two inputs, here or further down
+      if Map.get(nodes, n.hash).graphHash !== n.graphHash {
         Js.Exn.raiseError("Two ports have the same name but different inputs")
       }
 

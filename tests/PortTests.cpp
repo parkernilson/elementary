@@ -354,6 +354,9 @@ TEST(PortTests, RejectsPortsWithTheSameNameAndDifferentInputs) {
         {port("p", port("p", input(0)))},
         {port("p", elem::lib::mul({0.5, port("p", input(0))}))},
         {port("p", port("q", port("p", input(0))))},
+        // The parents of these ports hash the same, however many there are
+        {add({node("sin", {}, {port("p", input(0))}), node("sin", {}, {port("p", input(1))})})},
+        {port("q", node("sin", {}, {port("p", input(0))})), port("q", node("sin", {}, {port("p", input(1))}))},
     };
 
     for (size_t i = 0; i < conflicts.size(); ++i) {
@@ -366,6 +369,31 @@ TEST(PortTests, RejectsPortsWithTheSameNameAndDifferentInputs) {
 
     // The same port can still be written out more than once
     host.render({add({port("p", input(1)), port("p", input(1))})});
+}
+
+TEST(PortTests, ANewInputDoesNotInterruptACapture) {
+    Host<> host;
+    auto const graph = [](int channel) -> Graph {
+        return {
+            port("p", input(channel)),
+            node("mc.capture", {{"name", "c"}}, {input(0), input(1)}),
+        };
+    };
+    size_t numCaptured = 0;
+    auto const countSamples = [&](std::string const& type, elem::js::Value const& event) {
+        if (type == "mc.capture")
+            numCaptured += event.getObject().at("data").getArray().at(0).getFloat32Array().size();
+    };
+
+    host.render(graph(0));
+    host.process(constant(1.0f), constant(2.0f));
+    host.render(graph(1));
+    host.process(constant(1.0f), constant(2.0f));
+
+    // The gate falls, which ends the capture
+    host.process();
+    host.runtime->processQueuedEvents(countSamples);
+    EXPECT_EQ(numCaptured, size_t(2 * blockSize));
 }
 
 TEST(PortTests, AFailedBatchDoesNotChangeInputs) {

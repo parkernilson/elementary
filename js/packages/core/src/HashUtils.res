@@ -35,15 +35,18 @@ let hashString = (. seed: int, s: string): int => {
 // A port keeps its hash when its input changes, see `port` in lib/core.ts
 let hashIncludesChildren = (kind: string): bool => kind !== "port"
 
-@genType
-let hashNode = (. kind: string, props: Js.Dict.t<'a>, children: list<int>): int => {
+// Hashes a node without its children
+let hashKindAndProps = (. kind: string, props: Js.Dict.t<'a>): int => {
   let r = hashString(. 0x811c9dc5, kind)
-  let r2 = switch Js.Dict.get(props, "key") {
+  switch Js.Dict.get(props, "key") {
     | Some(k) if Js.Types.test(k, String) => hashString(. r, k)
     | _ => hashString(. r, Js.Option.getExn(Js.Json.stringifyAny(props)))
   }
+}
 
-  finalize(hashIncludesChildren(kind) ? Belt.List.reduceU(children, r2, mixNumber) : r2)
+// Completes a node's hash with those of its children
+let hashNode = (. seed: int, children: list<int>): int => {
+  finalize(Belt.List.reduceU(children, seed, mixNumber))
 }
 
 @genType

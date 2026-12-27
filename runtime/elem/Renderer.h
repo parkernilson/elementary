@@ -104,9 +104,6 @@ namespace elem {
 
         void mount(const NodeRepr &node, InstructionBatch &batch);
 
-        // Whether two nodes with the same hash have the same children, which can only fail for ports
-        static bool hasSamePortInput(const NodeRepr &a, const NodeRepr &b);
-
         std::shared_ptr<Runtime<FloatType> > mRuntime;
         NodeId nextRefId = 0;
     };
@@ -152,20 +149,11 @@ namespace elem {
     }
 
     template<typename FloatType>
-    bool Renderer<FloatType>::hasSamePortInput(const NodeRepr &a, const NodeRepr &b) {
-        if (HashUtils::hashIncludesChildren(a.kind)) { return true; }
-
-        return std::equal(a.children.begin(), a.children.end(), b.children.begin(), b.children.end(),
-            [](auto const &x, auto const &y) {
-                return x->hash == y->hash && x->outputChannel == y->outputChannel;
-            });
-    }
-
-    template<typename FloatType>
     RenderResult Renderer<FloatType>::renderGraph(std::vector<std::shared_ptr<NodeRepr>> graphs, const RenderOptions options) {
         auto const t0 = std::chrono::steady_clock::now();
 
-        std::unordered_map<NodeId, const NodeRepr*> visited;
+        // Maps the hash of each visited node to its graph hash
+        std::unordered_map<NodeId, NodeId> visited;
         InstructionBatch instructions;
 
         // Wrap the roots of the graph in root-type nodes
@@ -196,8 +184,9 @@ namespace elem {
             const auto node = stack.back();
             stack.pop_back();
 
-            if (const auto [found, isNew] = visited.try_emplace(node->hash, node.get()); !isNew) {
-                if (!hasSamePortInput(*found->second, *node)) {
+            if (const auto [found, isNew] = visited.try_emplace(node->hash, node->graphHash); !isNew) {
+                // This can only differ if a port has two inputs, here or further down
+                if (found->second != node->graphHash) {
                     RenderResult rejected;
                     rejected.result = ReturnCode::DuplicatePort();
                     return rejected;

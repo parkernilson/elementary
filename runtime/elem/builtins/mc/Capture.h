@@ -25,6 +25,12 @@ namespace elem
 
                 if (numChildren > 1.0) {
                     auto numCaptureChans = static_cast<size_t>((js::Number) val) - 1;
+
+                    // The runtime sets this again whenever it builds a render sequence, and the
+                    // realtime thread may be recording into the buffer that we already have
+                    if (ringBuffer && ringBuffer->getNumChannels() == numCaptureChans)
+                        return ReturnCode::Ok();
+
                     ringBuffer = std::make_unique<MultiChannelRingBuffer<FloatType>>(numCaptureChans, elem::bitceil(static_cast<int>(GraphNode<FloatType>::getSampleRate())));
                     relayBuffer.resize(numCaptureChans, 8192);
                 }

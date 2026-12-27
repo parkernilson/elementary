@@ -39,20 +39,6 @@ function mount(delegate, node) {
   }
 }
 
-function hasSamePortInput(a, b) {
-  if (HashUtils.hashIncludesChildren(a.kind)) {
-    return true;
-  } else {
-    return Belt_List.eq(a.children, b.children, (function (x, y) {
-                  if (x.hash === y.hash) {
-                    return x.outputChannel === y.outputChannel;
-                  } else {
-                    return false;
-                  }
-                }));
-  }
-}
-
 function collect(nodes, _ns) {
   while(true) {
     var ns = _ns;
@@ -62,7 +48,7 @@ function collect(nodes, _ns) {
     var rest = ns.tl;
     var n = ns.hd;
     if (nodes.has(n.hash)) {
-      if (!hasSamePortInput(nodes.get(n.hash), n)) {
+      if (nodes.get(n.hash).graphHash !== n.graphHash) {
         Js_exn.raiseError("Two ports have the same name but different inputs");
       }
       _ns = rest;
@@ -97,7 +83,6 @@ export {
   $$Map ,
   RenderDelegate ,
   mount ,
-  hasSamePortInput ,
   collect ,
   renderWithDelegate ,
 }

@@ -43,13 +43,15 @@ namespace elem::HashUtils {
         return kind != "port";
     }
 
-    static NodeId hashNode(std::string const &kind, const js::Object &props, const std::vector<NodeId> &children) {
-        NodeId r = hashString(kFnvOffsetBasis, kind);
-        r = hashProps(r, props);
-        if (hashIncludesChildren(kind)) {
-            for (const auto child: children) {
-                r = mixNumber(r, child);
-            }
+    // Hashes a node without its children
+    static NodeId hashKindAndProps(std::string const &kind, const js::Object &props) {
+        return hashProps(hashString(kFnvOffsetBasis, kind), props);
+    }
+
+    // Completes a node's hash with those of its children
+    static NodeId hashNode(NodeId r, const std::vector<NodeId> &children) {
+        for (const auto child: children) {
+            r = mixNumber(r, child);
         }
         // TODO: Why do we use signed int but ensure it's always positive with finalHash?
         return finalizeHash(r);
