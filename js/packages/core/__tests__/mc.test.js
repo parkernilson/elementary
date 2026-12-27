@@ -10,7 +10,7 @@ function identity(x) {
 
 test('hashing reflects outputChannel from child nodes', async function() {
   const core = new Renderer(identity);
-  const appendChildInstructionType = 2;
+  const setInputsInstructionType = 6;
 
   const graph = el.add(...el.mc.sampleseq2({
     path: '/v/path',
@@ -26,7 +26,7 @@ test('hashing reflects outputChannel from child nodes', async function() {
   // Because we used an identity function for the Renderer's batch handling
   // callback above, the render result here is actually just the instruction
   // batch itself. Given the instruction batch, we're looking to confirm that
-  // at least one of the appendChild instructions connects the second output
+  // at least one of the setInputs instructions connects the second output
   // channel from the sampleseq2 node.
   //
   // This test is intended to demonstrate that both of the `el.mul` nodes above
@@ -36,11 +36,11 @@ test('hashing reflects outputChannel from child nodes', async function() {
   // those children's output channels. When we do, we will see the correct visit
   // and the connection to that second output channel.
   expect(result.some((instruction) => {
-    if (instruction[0] !== appendChildInstructionType) {
+    if (instruction[0] !== setInputsInstructionType) {
       return false;
     }
 
-    const [type, parent, child, channel] = instruction;
-    return (channel === 1);
-  }));
+    const [type, hash, inputs] = instruction;
+    return inputs.some(([child, channel]) => channel === 1);
+  })).toBe(true);
 });

@@ -306,11 +306,17 @@ export function tapOut(
 // from its name, so the nodes after it keep their state, as in
 // `el.seq2(props, el.port({name: 'clock'}, clock), el.port({name: 'reset'}, reset))`.
 //
-// The new input is heard at once, without a crossfade, so this suits clocks, gates and other
-// control signals better than audio. Rendering fails if two ports have the same name but
-// different inputs.
-export function port(props: { name: string }, x: ElemNode): NodeRepr_t {
-  return createNode("port", props, [resolve(x)]);
+// A new input is heard at once, which can click if it's audio. Set `smoothMs` to ease in from
+// the last value of the old input instead; about 5 is enough to prevent clicks. Leave it out
+// for clocks, gates and triggers, because a value that eases upwards counts as many triggers.
+//
+// Rendering fails if two ports have the same name but different inputs.
+export function port(
+  props: { name: string; smoothMs?: number },
+  x: ElemNode,
+): NodeRepr_t {
+  // The name alone identifies the port, so `smoothMs` can change too
+  return createNode("port", { ...props, key: props.name }, [resolve(x)]);
 }
 
 // Analysis

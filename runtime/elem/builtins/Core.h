@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
 #include "../GraphNode.h"
 #include "../LatestValue.h"
 
@@ -83,16 +86,88 @@ namespace elem
     };
 
     // Passes its input through. The Runtime can replace the input while the node is in use.
+    //
+    // With `smoothMs` set, a new input eases in from the last value of the old one. The jump
+    // between the two is added to the new input, and shrinks to nothing over that time.
+    //
+    // TODO: We could crossfade from the old input to the new one instead. That's only an idea,
+    // and the smoothing here may be all we need.
+    // https://github.com/parkernilson/elementary/issues/13
     template <typename FloatType>
     struct PortNode : public GraphNode<FloatType> {
         using GraphNode<FloatType>::GraphNode;
 
-        void process (BlockContext<FloatType> const& ctx) override {
-            if (ctx.numInputChannels < 1)
-                return (void) std::fill_n(ctx.outputData[0], ctx.numSamples, FloatType(0));
+        int setProperty(std::string const& key, js::Value const& val) override
+        {
+            if (key == "smoothMs") {
+                if (!val.isNumber())
+                    return ReturnCode::InvalidPropertyType();
 
-            std::copy_n(ctx.inputData[0], ctx.numSamples, ctx.outputData[0]);
+                auto const ms = (js::Number) val;
+
+                if (!(ms >= 0))
+                    return ReturnCode::InvalidPropertyValue();
+
+                step.store(FloatType(detail::millisecondsToStep(GraphNode<FloatType>::getSampleRate(), ms)));
+            }
+
+            return GraphNode<FloatType>::setProperty(key, val);
         }
+
+        // Called on the audio thread before each block, with the input for that block
+        void setInput(InletConnection const& next)
+        {
+            if (hasRun && (next.source != input.source || next.outletChannel != input.outletChannel))
+                inputChanged = true;
+
+            input = next;
+        }
+
+        void process (BlockContext<FloatType> const& ctx) override {
+            auto* outputData = ctx.outputData[0];
+            auto const numSamples = ctx.numSamples;
+
+            if (ctx.numInputChannels < 1)
+                return (void) std::fill_n(outputData, numSamples, FloatType(0));
+
+            if (numSamples < 1)
+                return;
+
+            auto const* inputData = ctx.inputData[0];
+            auto const _step = step.load();
+
+            if (inputChanged) {
+                jump = lastOutput - inputData[0];
+
+                // A step of 1 means no smoothing. An invalid jump would spread to every node
+                // after this one, so skip that too.
+                gain = (_step < FloatType(1) && std::isfinite(jump)) ? FloatType(1) : FloatType(0);
+                inputChanged = false;
+            }
+
+            if (gain > FloatType(0)) {
+                for (size_t i = 0; i < numSamples; ++i) {
+                    outputData[i] = inputData[i] + jump * gain;
+                    gain = std::max(FloatType(0), gain - _step);
+                }
+            } else {
+                std::copy_n(inputData, numSamples, outputData);
+            }
+
+            lastOutput = outputData[numSamples - 1];
+            hasRun = true;
+        }
+
+        static_assert(std::atomic<FloatType>::is_always_lock_free);
+        std::atomic<FloatType> step = 1;
+
+        InletConnection input {0, 0};
+        bool inputChanged = false;
+        bool hasRun = false;
+
+        FloatType lastOutput = 0;
+        FloatType jump = 0;
+        FloatType gain = 0;
     };
 
     template <typename FloatType, bool WithReset = false>

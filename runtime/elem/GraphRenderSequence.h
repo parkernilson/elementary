@@ -173,6 +173,14 @@ namespace elem
                 inputPtrs[j] = bufferMap.at({inlet.source, inlet.outletChannel});
             }
 
+            // A port needs to know when its input changes, and that happens when the audio
+            // thread switches to a new render sequence
+            if (auto port = std::dynamic_pointer_cast<PortNode<FloatType>>(node)) {
+                renderOps.push_back([port, input = inlets.front()](HostContext<FloatType>&) {
+                    port->setInput(input);
+                });
+            }
+
             renderOps.push_back([=, active = rootPtr->active(), outputPtrs = std::move(outputPtrs), inputPtrs = std::move(inputPtrs)](HostContext<FloatType>& ctx) mutable {
                 node->process(BlockContext<FloatType> {
                     const_cast<const FloatType**>(inputPtrs.data()),

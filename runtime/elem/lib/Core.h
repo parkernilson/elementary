@@ -318,7 +318,8 @@ namespace elem::lib {
 
     DEFINE_PROPS_STRUCT(
         PortProps,
-        name,       Required<std::string>
+        name,       Required<std::string>,
+        smoothMs,   std::optional<js::Number>
     )
 
     // Passes its input through, and keeps its identity when that input changes.
@@ -327,11 +328,18 @@ namespace elem::lib {
     // from its name, so the nodes after it keep their state, as in
     // `seq2(seqProps, port({"clock"}, clock), port({"reset"}, reset))`.
     //
-    // The new input is heard at once, without a crossfade, so this suits clocks, gates and other
-    // control signals better than audio. Rendering fails if two ports have the same name but
-    // different inputs.
+    // A new input is heard at once, which can click if it's audio. Set `smoothMs` to ease in from
+    // the last value of the old input instead; about 5 is enough to prevent clicks. Leave it out
+    // for clocks, gates and triggers, because a value that eases upwards counts as many triggers.
+    //
+    // Rendering fails if two ports have the same name but different inputs.
     static NodeReprSPtr port(PortProps props, ElemNode x) {
-        return NodeRepr::createNode("port", props.takeJsObject(), {resolve(std::move(x))});
+        auto const key = props.name;
+        auto obj = props.takeJsObject();
+
+        // The name alone identifies the port, so `smoothMs` can change too
+        obj.insert_or_assign("key", key.value);
+        return NodeRepr::createNode("port", std::move(obj), {resolve(std::move(x))});
     }
 
     DEFINE_PROPS_STRUCT(

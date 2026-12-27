@@ -11,17 +11,15 @@
 namespace elem {
     namespace JsInstructionType {
         static constexpr js::Number CREATE_NODE = static_cast<js::Number>(RuntimeInstructionType::CREATE_NODE);
-        static constexpr js::Number APPEND_CHILD = static_cast<js::Number>(RuntimeInstructionType::APPEND_CHILD);
         static constexpr js::Number SET_PROPERTY = static_cast<js::Number>(RuntimeInstructionType::SET_PROPERTY);
         static constexpr js::Number ACTIVATE_ROOTS = static_cast<js::Number>(RuntimeInstructionType::ACTIVATE_ROOTS);
         static constexpr js::Number COMMIT_UPDATES = static_cast<js::Number>(RuntimeInstructionType::COMMIT_UPDATES);
-        static constexpr js::Number SET_CHILD = static_cast<js::Number>(RuntimeInstructionType::SET_CHILD);
+        static constexpr js::Number SET_INPUTS = static_cast<js::Number>(RuntimeInstructionType::SET_INPUTS);
     }
 
     struct InstructionBatch {
         js::Array createNode;
-        js::Array appendChild;
-        js::Array setChild;
+        js::Array setInputs;
         js::Array setProperty;
         js::Array activateRoots;
         js::Array commitUpdates;
@@ -30,8 +28,7 @@ namespace elem {
             js::Array instructions;
             instructions.reserve(
                 createNode.size()
-                + appendChild.size()
-                + setChild.size()
+                + setInputs.size()
                 + setProperty.size()
                 + activateRoots.size()
                 + commitUpdates.size()
@@ -39,10 +36,7 @@ namespace elem {
             for (auto &v: createNode) {
                 instructions.push_back(std::move(v));
             }
-            for (auto &v: appendChild) {
-                instructions.push_back(std::move(v));
-            }
-            for (auto &v: setChild) {
+            for (auto &v: setInputs) {
                 instructions.push_back(std::move(v));
             }
             for (auto &v: setProperty) {
@@ -88,11 +82,7 @@ namespace elem {
     private:
         static js::Array makeCreateNodeInstruction(std::string kind, NodeId hash);
 
-        static js::Array makeAppendChildInstruction(NodeId parentHash, NodeId childHash,
-                                                    OutputChannel childOutputChannel);
-
-        static js::Array makeSetChildInstruction(NodeId portHash, NodeId childHash,
-                                                 OutputChannel childOutputChannel);
+        static js::Array makeSetInputsInstruction(const NodeRepr &node);
 
         static js::Array makeSetPropertyInstruction(NodeId hash, std::string key, js::Value value);
 
@@ -102,7 +92,7 @@ namespace elem {
 
         static void updateNodeProps(NodeId hash, const js::Object& oldProps, const js::Object& newProps, InstructionBatch &batch);
 
-        void mount(const NodeRepr &node, InstructionBatch &batch);
+        void mount(const NodeRepr &node, InstructionBatch &batch, RenderResult &stats);
 
         std::shared_ptr<Runtime<FloatType> > mRuntime;
         NodeId nextRefId = 0;
@@ -122,29 +112,23 @@ namespace elem {
     }
 
     template<typename FloatType>
-    void Renderer<FloatType>::mount(const NodeRepr &node, InstructionBatch &batch) {
-        auto const isPort = !HashUtils::hashIncludesChildren(node.kind);
+    void Renderer<FloatType>::mount(const NodeRepr &node, InstructionBatch &batch, RenderResult &stats) {
+        const auto *existingNode = mRuntime->findNode(node.hash);
 
-        // A port's input can change without its hash changing, so always send it. The runtime
-        // ignores an input that is already connected.
-        if (isPort) {
-            for (const auto &child: node.children) {
-                batch.setChild.emplace_back(makeSetChildInstruction(node.hash, child->hash, child->outputChannel));
-            }
+        // A node's inputs never change after it's created if its hash depends on them. Otherwise
+        // always send them, and the runtime ignores inputs that are already connected.
+        if (!HashUtils::hashIncludesChildren(node.kind) || (existingNode == nullptr && !node.children.empty())) {
+            batch.setInputs.emplace_back(makeSetInputsInstruction(node));
         }
 
-        if (const auto *existingNode = mRuntime->findNode(node.hash); existingNode != nullptr) {
+        if (existingNode != nullptr) {
             updateNodeProps(node.hash, existingNode->getProperties(), node.props, batch);
         } else {
             batch.createNode.emplace_back(makeCreateNodeInstruction(node.kind, node.hash));
             for (const auto &[key, value]: node.props) {
                 batch.setProperty.emplace_back(makeSetPropertyInstruction(node.hash, key, value));
             }
-            if (!isPort) {
-                for (const auto &child: node.children) {
-                    batch.appendChild.emplace_back(makeAppendChildInstruction(node.hash, child->hash, child->outputChannel));
-                }
-            }
+            stats.edgesAdded += static_cast<int32_t>(node.children.size());
         }
     }
 
@@ -155,6 +139,7 @@ namespace elem {
         // Maps the hash of each visited node to its graph hash
         std::unordered_map<NodeId, NodeId> visited;
         InstructionBatch instructions;
+        RenderResult stats;
 
         // Wrap the roots of the graph in root-type nodes
         std::vector<std::shared_ptr<NodeRepr>> roots;
@@ -195,7 +180,7 @@ namespace elem {
                 continue;
             }
 
-            mount(*node, instructions);
+            mount(*node, instructions, stats);
 
             for (const auto &child: node->children) {
                 stack.push_back(child);
@@ -215,9 +200,7 @@ namespace elem {
         }
         instructions.commitUpdates.emplace_back(makeCommitUpdatesInstruction());
 
-        RenderResult stats;
         stats.nodesAdded = static_cast<int32_t>(instructions.createNode.size());
-        stats.edgesAdded = static_cast<int32_t>(instructions.appendChild.size());
         stats.propsWritten = static_cast<int32_t>(instructions.setProperty.size());
 
         auto const t1 = std::chrono::steady_clock::now();
@@ -272,21 +255,21 @@ namespace elem {
     }
 
     template<typename FloatType>
-    js::Array Renderer<FloatType>::makeAppendChildInstruction(const NodeId parentHash, const NodeId childHash,
-                                                              const OutputChannel childOutputChannel) {
-        return {
-            JsInstructionType::APPEND_CHILD, static_cast<js::Number>(parentHash),
-            static_cast<js::Number>(childHash), static_cast<js::Number>(childOutputChannel)
-        };
-    }
+    js::Array Renderer<FloatType>::makeSetInputsInstruction(const NodeRepr &node) {
+        js::Array inputs;
+        inputs.reserve(node.children.size());
+        for (const auto &child: node.children) {
+            js::Array input;
+            input.emplace_back(static_cast<js::Number>(child->hash));
+            input.emplace_back(static_cast<js::Number>(child->outputChannel));
+            inputs.emplace_back(std::move(input));
+        }
 
-    template<typename FloatType>
-    js::Array Renderer<FloatType>::makeSetChildInstruction(const NodeId portHash, const NodeId childHash,
-                                                           const OutputChannel childOutputChannel) {
-        return {
-            JsInstructionType::SET_CHILD, static_cast<js::Number>(portHash),
-            static_cast<js::Number>(childHash), static_cast<js::Number>(childOutputChannel)
-        };
+        js::Array instruction;
+        instruction.emplace_back(JsInstructionType::SET_INPUTS);
+        instruction.emplace_back(static_cast<js::Number>(node.hash));
+        instruction.emplace_back(std::move(inputs));
+        return instruction;
     }
 
     template<typename FloatType>

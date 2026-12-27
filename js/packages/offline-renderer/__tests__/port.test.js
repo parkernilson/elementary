@@ -49,6 +49,29 @@ test('state after a port survives a new input', async function() {
   expect(processBlocks(core, 1, 0, 1)[31]).toBe(before + 1);
 });
 
+test('smoothing prevents a jump when the input changes', async function() {
+  let core = await makeRenderer();
+  let graph = (channel, smoothMs) => el.port({name: 'p', smoothMs}, el.in({channel}));
+
+  await core.render(graph(0, 5));
+  processBlocks(core, 100, 1, -1);
+
+  let stats = await core.render(graph(1, 5));
+  expect(stats.nodesAdded).toBe(1);
+  expect(stats.edgesAdded).toBe(0);
+
+  // 5ms is about 220 samples
+  let out = processBlocks(core, 10, 1, -1);
+  expect(out[0]).toBeCloseTo(1);
+  expect(out[110]).toBeCloseTo(0, 1);
+  expect(out[319]).toBe(-1);
+
+  // The time can change without a new port
+  expect((await core.render(graph(1, 0))).nodesAdded).toBe(0);
+  await core.render(graph(0, 0));
+  expect(Array.from(processBlocks(core, 1, 1, -1))).toEqual(new Array(32).fill(1));
+});
+
 test('gc releases the old input of a port', async function() {
   let core = await makeRenderer();
   let graph = (channel) => el.port({name: 'p'}, el.in({channel}));

@@ -7,10 +7,10 @@ import {
 const InstructionTypes = {
   CREATE_NODE: 0,
   DELETE_NODE: 1,
-  APPEND_CHILD: 2,
   SET_PROPERTY: 3,
   ACTIVATE_ROOTS: 4,
   COMMIT_UPDATES: 5,
+  SET_INPUTS: 6,
 };
 
 class HashlessRenderer {
@@ -68,8 +68,8 @@ class HashlessRenderer {
     this.batch.push([InstructionTypes.DELETE_NODE, this.getMaskId(hash)]);
   }
 
-  appendChild(parentHash, childHash) {
-    this.batch.push([InstructionTypes.APPEND_CHILD, this.getMaskId(parentHash), this.getMaskId(childHash)]);
+  setInputs(hash, inputs) {
+    this.batch.push([InstructionTypes.SET_INPUTS, this.getMaskId(hash), inputs.map(([child]) => this.getMaskId(child))]);
   }
 
   setProperty(hash, key, val) {

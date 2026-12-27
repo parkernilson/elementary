@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -54,6 +56,33 @@ namespace {
             steps.push_back(elem::js::Number(i));
 
         return node("seq2", {{"seq", steps}, {"hold", true}}, {std::move(clock), std::move(reset)});
+    }
+
+    elem::js::Array setInputs(double id, std::vector<std::pair<double, double>> const& inputs) {
+        elem::js::Array list;
+        for (auto const& [child, channel] : inputs) {
+            elem::js::Array input;
+            input.emplace_back(child);
+            input.emplace_back(channel);
+            list.emplace_back(std::move(input));
+        }
+
+        elem::js::Array instruction;
+        instruction.emplace_back(6.0);
+        instruction.emplace_back(id);
+        instruction.emplace_back(std::move(list));
+        return instruction;
+    }
+
+    Node smoothPort(Node x, double smoothMs) {
+        return elem::lib::port({std::string("p"), smoothMs}, std::move(x));
+    }
+
+    float largestStep(std::vector<float> const& xs) {
+        float result = 0;
+        for (size_t i = 1; i < xs.size(); ++i)
+            result = std::max(result, std::abs(xs[i] - xs[i - 1]));
+        return result;
     }
 
     template <typename FloatType>
@@ -409,7 +438,7 @@ TEST(PortTests, AFailedBatchDoesNotChangeInputs) {
     // The last instruction fails, before the commit
     EXPECT_EQ(host.runtime->applyInstructions({
         elem::js::Array{0.0, otherId, "in"},
-        elem::js::Array{6.0, portId, otherId, 0.0},
+        setInputs(portId, {{otherId, 0.0}}),
         elem::js::Array{3.0, 12345.0, "name", "x"},
     }), elem::ReturnCode::NodeNotFound());
 
@@ -419,8 +448,129 @@ TEST(PortTests, AFailedBatchDoesNotChangeInputs) {
     host.render({playing, input(0)});
     host.process(ramp(0), ramp(0, -1.0f));
     EXPECT_EQ(host.recorded["read"], ramp(0));
+}
 
-    // Only ports can have their inputs replaced
-    EXPECT_EQ(host.runtime->applyInstructions(elem::js::Array(1, elem::js::Array{6.0, double(playing->hash), portId, 0.0})),
-        elem::ReturnCode::InvariantViolation());
+TEST(PortTests, ANewNodeKeepsItsInputsWhenTheBatchFails) {
+    Host<> host;
+    auto const read = probe("read", input(0));
+    auto const readId = double(read->hash);
+    auto const inputId = double(read->children.front()->hash);
+
+    EXPECT_EQ(host.runtime->applyInstructions({
+        elem::js::Array{0.0, readId, "probe"},
+        elem::js::Array{0.0, inputId, "in"},
+        setInputs(readId, {{inputId, 0.0}}),
+        elem::js::Array{3.0, readId, "name", "read"},
+        elem::js::Array{3.0, 12345.0, "name", "x"},
+    }), elem::ReturnCode::NodeNotFound());
+
+    // The renderer sees that the nodes exist, so it doesn't send their inputs again
+    host.render({read});
+    host.process(ramp(0));
+    EXPECT_EQ(host.recorded["read"], ramp(0));
+}
+
+TEST(PortTests, SetInputsReplacesAllTheInputsOfAnyNode) {
+    Host<> host;
+    auto const sum = add({input(0), input(1)});
+    auto const sumId = double(sum->hash);
+    auto const id0 = double(input(0)->hash);
+    auto const id1 = double(input(1)->hash);
+    auto const apply = [&](std::vector<std::pair<double, double>> const& inputs) {
+        return host.runtime->applyInstructions({setInputs(sumId, inputs), elem::js::Array(1, 5.0)});
+    };
+
+    host.render({probe("read", sum)});
+    host.process(constant(1.0f), constant(10.0f));
+    EXPECT_EQ(host.recorded["read"], constant(11.0f));
+
+    // The same input can be used more than once
+    EXPECT_EQ(apply({{id1, 0}, {id0, 0}, {id1, 0}}), elem::ReturnCode::Ok());
+    host.process(constant(1.0f), constant(10.0f));
+    EXPECT_EQ(host.recorded["read"], constant(21.0f));
+
+    EXPECT_EQ(apply({{id0, 0}}), elem::ReturnCode::Ok());
+    host.process(constant(1.0f), constant(10.0f));
+    EXPECT_EQ(host.recorded["read"], constant(1.0f));
+
+    // Nothing refers to the second input any more
+    host.runtime->gc();
+    EXPECT_EQ(countNodes(*host.runtime, "in"), 1);
+    EXPECT_EQ(apply({{id1, 0}}), elem::ReturnCode::NodeNotFound());
+}
+
+TEST(PortTests, RejectsMalformedAndUnknownInstructions) {
+    Host<> host;
+    host.render({input(0)});
+    auto const id = double(input(0)->hash);
+
+    for (auto const& instruction : {
+        elem::js::Array{6.0, id, id},
+        elem::js::Array{6.0, id, elem::js::Array{id, 0.0}},
+        // This was APPEND_CHILD
+        elem::js::Array{2.0, id, id, 0.0},
+    }) {
+        EXPECT_EQ(host.runtime->applyInstructions(elem::js::Array(1, instruction)), elem::ReturnCode::InvalidInstructionFormat());
+    }
+}
+
+TEST(PortTests, SmoothingEasesFromTheOldInputToTheNewOne) {
+    Host<> host;
+    std::vector<float> heard;
+    auto const run = [&](int channel, double smoothMs, int blocks) {
+        host.render({probe("read", smoothPort(input(channel), smoothMs))});
+        for (int i = 0; i < blocks; ++i) {
+            host.process(constant(1.0f), constant(-3.0f));
+            heard.insert(heard.end(), host.recorded["read"].begin(), host.recorded["read"].end());
+        }
+    };
+
+    // The first input doesn't ease in
+    run(0, 5, 2);
+    EXPECT_EQ(heard, Signal<float>(2 * blockSize, 1.0f));
+
+    // 5ms is 220 samples, which is more than 3 blocks
+    run(1, 5, 5);
+    EXPECT_LE(largestStep(heard), 4.0f / 220 + 1e-4f);
+    EXPECT_GT(heard[2 * blockSize + 100], -3.0f);
+    EXPECT_EQ(host.recorded["read"], constant(-3.0f));
+
+    // It can turn around partway, and rendering the same input again doesn't restart it
+    run(0, 5, 1);
+    run(1, 5, 1);
+    run(1, 5, 4);
+    EXPECT_LE(largestStep(heard), 4.0f / 220 + 1e-4f);
+    EXPECT_EQ(host.recorded["read"], constant(-3.0f));
+
+    // The port stays the same node when only the time changes, and 0 turns it off
+    EXPECT_EQ(host.renderer.renderGraph({probe("read", smoothPort(input(1), 0))}).nodesAdded, 0);
+    run(0, 0, 1);
+    EXPECT_EQ(host.recorded["read"], constant(1.0f));
+}
+
+TEST(PortTests, SmoothingFollowsAMovingInput) {
+    Host<> host;
+    host.render({probe("read", smoothPort(input(0), 1))});
+    host.process(constant(0.5f));
+    host.render({probe("read", smoothPort(input(1), 1))});
+
+    // 1ms is 45 samples, and after that the signal is untouched
+    host.process(constant(0.5f), ramp(0));
+    auto const read = host.recorded["read"];
+    EXPECT_FLOAT_EQ(read.front(), 0.5f);
+    EXPECT_TRUE(std::equal(read.begin() + 46, read.end(), ramp(0).begin() + 46));
+}
+
+TEST(PortTests, SmoothingSkipsInvalidValues) {
+    for (float const bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        Host<> host;
+        host.render({probe("read", smoothPort(input(0), 5))});
+        host.process(constant(bad));
+        host.render({probe("read", smoothPort(input(1), 5))});
+        host.process(constant(bad), ramp(0));
+        EXPECT_EQ(host.recorded["read"], ramp(0));
+    }
+
+    Host<> host;
+    EXPECT_EQ(host.renderer.renderGraph({smoothPort(input(0), -1)}).result, elem::ReturnCode::InvalidPropertyValue());
 }

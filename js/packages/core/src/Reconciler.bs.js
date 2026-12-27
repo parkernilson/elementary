@@ -18,24 +18,23 @@ var RenderDelegate = {};
 
 function mount(delegate, node) {
   var nodeMap = delegate.getNodeMap();
-  var isPort = !HashUtils.hashIncludesChildren(node.kind);
-  if (nodeMap.has(node.hash)) {
-    var existing = nodeMap.get(node.hash);
-    HashUtils.updateNodeProps(delegate, existing.hash, existing.props, node.props);
-  } else {
+  var isNew = !nodeMap.has(node.hash);
+  if (isNew) {
     delegate.createNode(node.hash, node.kind);
     HashUtils.updateNodeProps(delegate, node.hash, {}, node.props);
-    if (!isPort) {
-      Belt_List.forEach(node.children, (function (child) {
-              delegate.appendChild(node.hash, child.hash, child.outputChannel);
-            }));
-    }
     nodeMap.set(node.hash, NodeRepr.shallowCopy(node));
+  } else {
+    var existing = nodeMap.get(node.hash);
+    HashUtils.updateNodeProps(delegate, existing.hash, existing.props, node.props);
   }
-  if (isPort) {
-    return Belt_List.forEach(node.children, (function (child) {
-                  delegate.setChild(node.hash, child.hash, child.outputChannel);
-                }));
+  if (!HashUtils.hashIncludesChildren(node.kind) || isNew && node.children !== /* [] */0) {
+    delegate.setInputs(node.hash, Belt_List.toArray(Belt_List.map(node.children, (function (child) {
+                    return [
+                            child.hash,
+                            child.outputChannel
+                          ];
+                  }))));
+    return ;
   }
 }
 

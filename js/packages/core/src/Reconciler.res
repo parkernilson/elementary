@@ -26,8 +26,7 @@ module RenderDelegate = {
 
   @send external createNode: (t, int, string) => () = "createNode"
   @send external deleteNode: (t, int) => () = "deleteNode"
-  @send external appendChild: (t, int, int, int) => () = "appendChild"
-  @send external setChild: (t, int, int, int) => () = "setChild"
+  @send external setInputs: (t, int, array<(int, int)>) => () = "setInputs"
   @send external setProperty: (t, int, string, 'a) => () = "setProperty"
   @send external activateRoots: (t, array<int>) => () = "activateRoots"
   @send external commitUpdates: t => () = "commitUpdates"
@@ -35,30 +34,25 @@ module RenderDelegate = {
 
 let mount = (delegate: RenderDelegate.t, node: NodeRepr.t) => {
   let nodeMap = RenderDelegate.getNodeMap(delegate)
-  let isPort = !HashUtils.hashIncludesChildren(node.kind)
+  let isNew = !Map.has(nodeMap, node.hash)
 
-  if !Map.has(nodeMap, node.hash) {
+  if isNew {
     RenderDelegate.createNode(delegate, node.hash, node.kind)
     HashUtils.updateNodeProps(delegate, node.hash, Js.Obj.empty(), node.props)
-
-    if !isPort {
-      Belt.List.forEach(node.children, child => {
-        RenderDelegate.appendChild(delegate, node.hash, child.hash, child.outputChannel)
-      })
-    }
-
     Map.set(nodeMap, node.hash, NodeRepr.shallowCopy(node))
   } else {
     let existing = Map.get(nodeMap, node.hash)
     HashUtils.updateNodeProps(delegate, existing.hash, existing.props, node.props)
   }
 
-  // A port's input can change without its hash changing, so always send it. The engine
-  // ignores an input that is already connected.
-  if isPort {
-    Belt.List.forEach(node.children, child => {
-      RenderDelegate.setChild(delegate, node.hash, child.hash, child.outputChannel)
-    })
+  // A node's inputs never change after it's created if its hash depends on them. Otherwise
+  // always send them, and the engine ignores inputs that are already connected.
+  if !HashUtils.hashIncludesChildren(node.kind) || (isNew && node.children !== list{}) {
+    RenderDelegate.setInputs(
+      delegate,
+      node.hash,
+      Belt.List.toArray(Belt.List.map(node.children, child => (child.hash, child.outputChannel))),
+    )
   }
 }
 
@@ -90,7 +84,7 @@ let renderWithDelegate = (delegate, graphs, rootFadeInMs, rootFadeOutMs) => {
 
   // Every node in the graph is hashed at the time it's created, which means that we can
   // perform our reconciliation here in a pre-order fashion as long as the RenderDelegate makes
-  // sure to deliver all createNode instructions before it delivers any appendChild or setChild
+  // sure to deliver all createNode instructions before it delivers any setInputs
   // instructions.
   //
   // Pushing that requirement off to the RenderDelegate drastically simplifies this
