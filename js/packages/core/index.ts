@@ -42,10 +42,11 @@ const stdlib = {
 
 const InstructionTypes = {
   CREATE_NODE: 0,
+  APPEND_CHILD: 2,
   SET_PROPERTY: 3,
   ACTIVATE_ROOTS: 4,
   COMMIT_UPDATES: 5,
-  SET_INPUTS: 6,
+  SET_PORT_INPUT: 6,
 };
 
 // A default render delegate which batches instruction sets while recording
@@ -61,9 +62,6 @@ class Delegate {
   private currentActiveRoots: Set<number>;
   private batch: any;
 
-  // The nodes created in the current batch
-  private newNodes: Set<number>;
-
   constructor() {
     this.nodeMap = new Map();
     this.currentActiveRoots = new Set();
@@ -77,10 +75,10 @@ class Delegate {
     this.edgesAdded = 0;
     this.propsWritten = 0;
 
-    this.newNodes = new Set();
     this.batch = {
       createNode: [],
-      setInputs: [],
+      appendChild: [],
+      setPortInput: [],
       setProperty: [],
       activateRoots: [],
       commitUpdates: [],
@@ -91,20 +89,18 @@ class Delegate {
 
   createNode(hash, type) {
     this.nodesAdded++;
-    this.newNodes.add(hash);
     this.batch.createNode.push([InstructionTypes.CREATE_NODE, hash, type]);
   }
 
-  // Sets all of a node's inputs, as an array of [childHash, childOutputChannel].
-  //
-  // This is called once for a new node. It's called on every render for a port, and the engine
-  // ignores inputs that are already connected.
-  setInputs(hash, inputs) {
-    if (this.newNodes.has(hash)) {
-      this.edgesAdded += inputs.length;
-    }
+  appendChild(parentHash, childHash, childOutputChannel) {
+    this.edgesAdded++;
+    this.batch.appendChild.push([InstructionTypes.APPEND_CHILD, parentHash, childHash, childOutputChannel]);
+  }
 
-    this.batch.setInputs.push([InstructionTypes.SET_INPUTS, hash, inputs]);
+  // Sets the input of a port. This is sent on every render, and the engine ignores it if
+  // the input is already connected.
+  setPortInput(portHash, childHash, childOutputChannel) {
+    this.batch.setPortInput.push([InstructionTypes.SET_PORT_INPUT, portHash, childHash, childOutputChannel]);
   }
 
   setProperty(hash, key, value) {
@@ -134,7 +130,8 @@ class Delegate {
   getPackedInstructions() {
     return [
       ...this.batch.createNode,
-      ...this.batch.setInputs,
+      ...this.batch.appendChild,
+      ...this.batch.setPortInput,
       ...this.batch.setProperty,
       ...this.batch.activateRoots,
       ...this.batch.commitUpdates,

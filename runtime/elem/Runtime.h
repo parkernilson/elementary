@@ -29,10 +29,11 @@ namespace elem
 {
     enum class RuntimeInstructionType {
         CREATE_NODE = 0,
+        APPEND_CHILD = 2,
         SET_PROPERTY = 3,
         ACTIVATE_ROOTS = 4,
         COMMIT_UPDATES = 5,
-        SET_INPUTS = 6,
+        SET_PORT_INPUT = 6,
     };
 
     // The Runtime is the primary interface for embedding the Elementary engine within
@@ -127,13 +128,12 @@ namespace elem
 
         int createNode(js::Value const& nodeId, js::Value const& type);
         int setProperty(js::Value const& nodeId, js::Value const& prop, js::Value const& v);
-        int setInputs(js::Value const& nodeId, js::Value const& inputs);
+        int appendChild(js::Value const& parentId, js::Value const& childId, js::Value const& childOutputChannel);
+        int setPortInput(js::Value const& portId, js::Value const& childId, js::Value const& childOutputChannel);
         int activateRoots(js::Array const& v);
 
-        void connectInputs(NodeId const& nodeId, std::vector<InletConnection>&& inputs);
-
-        // Connects the pending inputs, and returns whether any of them changed
-        bool applyPendingInputs();
+        // Connects each port to its new input, and returns whether any of them changed
+        bool applyPortInputs();
 
         BufferAllocator<FloatType> bufferAllocator;
         std::shared_ptr<GraphRenderSequence<FloatType>> rtRenderSeq;
@@ -153,9 +153,9 @@ namespace elem
 
         std::unordered_map<NodeId, GraphEntry> nodeTable;
 
-        // The new inputs that the current batch of instructions gives to nodes that already have
-        // some. These wait for the commit because the nodes may be in use.
-        std::unordered_map<NodeId, std::vector<InletConnection>> pendingInputs;
+        // The port inputs set by the current batch of instructions. These wait for the commit
+        // because, unlike the other instructions, they change nodes that may be in use.
+        std::unordered_map<NodeId, InletConnection> pendingPortInputs;
 
         std::set<NodeId> currentRoots;
         RefCountedPool<GraphRenderSequence<FloatType>> renderSeqPool;
@@ -186,7 +186,7 @@ namespace elem
         bool shouldRebuild = false;
 
         // Drop anything left from a batch that failed
-        pendingInputs.clear();
+        pendingPortInputs.clear();
 
         // TODO: For correct transaction semantics here, we should createNode into a separate
         // map that only gets merged into the actual nodeMap on commitUpdaes
@@ -209,15 +209,18 @@ namespace elem
                 case RuntimeInstructionType::SET_PROPERTY:
                     res = setProperty(ar[1], ar[2], ar[3]);
                     break;
-                case RuntimeInstructionType::SET_INPUTS:
-                    res = setInputs(ar[1], ar[2]);
+                case RuntimeInstructionType::APPEND_CHILD:
+                    res = appendChild(ar[1], ar[2], ar[3]);
+                    break;
+                case RuntimeInstructionType::SET_PORT_INPUT:
+                    res = setPortInput(ar[1], ar[2], ar[3]);
                     break;
                 case RuntimeInstructionType::ACTIVATE_ROOTS:
                     res = activateRoots(ar[1]);
                     shouldRebuild = true;
                     break;
                 case RuntimeInstructionType::COMMIT_UPDATES:
-                    if (applyPendingInputs()) {
+                    if (applyPortInputs()) {
                         shouldRebuild = true;
                     }
 
@@ -226,8 +229,6 @@ namespace elem
                     }
                     break;
                 default:
-                    // Most likely from a renderer that doesn't match this version of the runtime
-                    res = ReturnCode::InvalidInstructionFormat();
                     break;
             }
 
@@ -298,9 +299,9 @@ namespace elem
                     }
                 }
 
-                // A node that's still in use normally keeps its children in use too. But if its
-                // inputs were replaced, it may be held only by an old render sequence, which has
-                // the inputs it had then and not the ones that it was given last.
+                // A node that's still in use normally keeps its children in use too. But a port
+                // may be held only by an old render sequence, which has the input it had then
+                // and not the one that it was given last.
                 for (auto& outlet : entry.outlets) {
                     if (auto parent = nodeTable.find(outlet.destination); parent != nodeTable.end()) {
                         auto& inlets = parent->second.inlets;
@@ -385,91 +386,96 @@ namespace elem
     }
 
     template <typename FloatType>
-    int Runtime<FloatType>::setInputs(js::Value const& a1, js::Value const& a2)
+    int Runtime<FloatType>::appendChild(js::Value const& a1, js::Value const& a2, js::Value const& a3)
     {
-        if (!a1.isNumber() || !a2.isArray())
+        if (!a1.isNumber() || !a2.isNumber() || !a3.isNumber())
             return ReturnCode::InvalidInstructionFormat();
 
-        auto const nodeId = static_cast<int32_t>((js::Number) a1);
-        auto const entry = nodeTable.find(nodeId);
+        auto const parentId = static_cast<int32_t>((js::Number) a1);
+        auto const childId = static_cast<int32_t>((js::Number) a2);
+        auto const childOutputChannel = static_cast<int32_t>((js::Number) a3);
 
-        if (entry == nodeTable.end())
+        ELEM_DBG("[Native] appendChild " << nodeIdToHex(childId) << ":" << childOutputChannel << " to parent " << nodeIdToHex(parentId));
+
+        if (nodeTable.find(parentId) == nodeTable.end())
+            return ReturnCode::NodeNotFound();
+        if (nodeTable.find(childId) == nodeTable.end())
             return ReturnCode::NodeNotFound();
 
-        std::vector<InletConnection> inputs;
-        inputs.reserve(a2.getArray().size());
+        auto& parentEntry = nodeTable.at(parentId);
+        auto& childEntry = nodeTable.at(childId);
 
-        for (auto const& v : a2.getArray()) {
-            if (!v.isArray())
-                return ReturnCode::InvalidInstructionFormat();
+        parentEntry.inlets.push_back(InletConnection {
+            childId,
+            static_cast<size_t>(childOutputChannel),
+        });
 
-            auto const& input = v.getArray();
-
-            if (input.size() != 2 || !input[0].isNumber() || !input[1].isNumber())
-                return ReturnCode::InvalidInstructionFormat();
-
-            auto const childId = static_cast<int32_t>((js::Number) input[0]);
-            auto const childOutputChannel = static_cast<int32_t>((js::Number) input[1]);
-
-            ELEM_DBG("[Native] setInputs " << nodeIdToHex(childId) << ":" << childOutputChannel << " to node " << nodeIdToHex(nodeId));
-
-            if (nodeTable.find(childId) == nodeTable.end())
-                return ReturnCode::NodeNotFound();
-
-            inputs.push_back({childId, static_cast<size_t>(childOutputChannel)});
-        }
-
-        // A node without inputs isn't using them yet, so there's nothing to wait for. Connecting
-        // it now means that it's complete even if a later instruction fails.
-        if (entry->second.inlets.empty()) {
-            connectInputs(nodeId, std::move(inputs));
-        } else {
-            pendingInputs.insert_or_assign(nodeId, std::move(inputs));
-        }
+        childEntry.outlets.push_back(OutletConnection {
+            parentId,
+            static_cast<size_t>(childOutputChannel),
+        });
 
         return ReturnCode::Ok();
     }
 
     template <typename FloatType>
-    void Runtime<FloatType>::connectInputs(NodeId const& nodeId, std::vector<InletConnection>&& inputs)
+    int Runtime<FloatType>::setPortInput(js::Value const& a1, js::Value const& a2, js::Value const& a3)
     {
-        auto& inlets = nodeTable.at(nodeId).inlets;
+        if (!a1.isNumber() || !a2.isNumber() || !a3.isNumber())
+            return ReturnCode::InvalidInstructionFormat();
 
-        for (auto const& old : inlets) {
-            auto& outlets = nodeTable.at(old.source).outlets;
-            outlets.erase(
-                std::remove_if(outlets.begin(), outlets.end(), [&](auto const& outlet) {
-                    return outlet.destination == nodeId;
-                }),
-                outlets.end()
-            );
-        }
+        auto const portId = static_cast<int32_t>((js::Number) a1);
+        auto const childId = static_cast<int32_t>((js::Number) a2);
+        auto const childOutputChannel = static_cast<int32_t>((js::Number) a3);
 
-        inlets = std::move(inputs);
+        ELEM_DBG("[Native] setPortInput " << nodeIdToHex(childId) << ":" << childOutputChannel << " of port " << nodeIdToHex(portId));
 
-        for (auto const& input : inlets) {
-            nodeTable.at(input.source).outlets.push_back({nodeId, input.outletChannel});
-        }
+        auto const port = nodeTable.find(portId);
+
+        if (port == nodeTable.end() || nodeTable.find(childId) == nodeTable.end())
+            return ReturnCode::NodeNotFound();
+
+        // The hash of any other type of node depends on its children
+        if (!HashUtils::isPort(port->second.node->getKind()))
+            return ReturnCode::InvariantViolation();
+
+        pendingPortInputs.insert_or_assign(portId, InletConnection {
+            childId,
+            static_cast<size_t>(childOutputChannel),
+        });
+
+        return ReturnCode::Ok();
     }
 
     template <typename FloatType>
-    bool Runtime<FloatType>::applyPendingInputs()
+    bool Runtime<FloatType>::applyPortInputs()
     {
         bool changed = false;
 
-        for (auto& [nodeId, inputs] : pendingInputs) {
-            auto const& current = nodeTable.at(nodeId).inlets;
-            auto const same = std::equal(current.begin(), current.end(), inputs.begin(), inputs.end(), [](auto const& a, auto const& b) {
-                return a.source == b.source && a.outletChannel == b.outletChannel;
-            });
+        for (auto const& [portId, input] : pendingPortInputs) {
+            auto& inlets = nodeTable.at(portId).inlets;
 
-            if (!same) {
-                connectInputs(nodeId, std::move(inputs));
-                changed = true;
+            if (!inlets.empty()) {
+                auto const& current = inlets.front();
+
+                if (current.source == input.source && current.outletChannel == input.outletChannel)
+                    continue;
+
+                auto& outlets = nodeTable.at(current.source).outlets;
+                outlets.erase(
+                    std::remove_if(outlets.begin(), outlets.end(), [id = portId](auto const& outlet) {
+                        return outlet.destination == id;
+                    }),
+                    outlets.end()
+                );
             }
+
+            inlets.assign(1, input);
+            nodeTable.at(input.source).outlets.push_back({portId, input.outletChannel});
+            changed = true;
         }
 
-        pendingInputs.clear();
+        pendingPortInputs.clear();
 
         // The new render sequence doesn't need the roots that have finished fading out. If the
         // active roots stay the same then nothing else drops these, and they'd never be collected.

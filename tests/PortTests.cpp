@@ -58,22 +58,6 @@ namespace {
         return node("seq2", {{"seq", steps}, {"hold", true}}, {std::move(clock), std::move(reset)});
     }
 
-    elem::js::Array setInputs(double id, std::vector<std::pair<double, double>> const& inputs) {
-        elem::js::Array list;
-        for (auto const& [child, channel] : inputs) {
-            elem::js::Array input;
-            input.emplace_back(child);
-            input.emplace_back(channel);
-            list.emplace_back(std::move(input));
-        }
-
-        elem::js::Array instruction;
-        instruction.emplace_back(6.0);
-        instruction.emplace_back(id);
-        instruction.emplace_back(std::move(list));
-        return instruction;
-    }
-
     Node smoothPort(Node x, double smoothMs) {
         return elem::lib::port({std::string("p"), smoothMs}, std::move(x));
     }
@@ -438,7 +422,7 @@ TEST(PortTests, AFailedBatchDoesNotChangeInputs) {
     // The last instruction fails, before the commit
     EXPECT_EQ(host.runtime->applyInstructions({
         elem::js::Array{0.0, otherId, "in"},
-        setInputs(portId, {{otherId, 0.0}}),
+        elem::js::Array{6.0, portId, otherId, 0.0},
         elem::js::Array{3.0, 12345.0, "name", "x"},
     }), elem::ReturnCode::NodeNotFound());
 
@@ -450,68 +434,18 @@ TEST(PortTests, AFailedBatchDoesNotChangeInputs) {
     EXPECT_EQ(host.recorded["read"], ramp(0));
 }
 
-TEST(PortTests, ANewNodeKeepsItsInputsWhenTheBatchFails) {
+TEST(PortTests, OnlyAPortCanHaveItsInputReplaced) {
     Host<> host;
-    auto const read = probe("read", input(0));
-    auto const readId = double(read->hash);
-    auto const inputId = double(read->children.front()->hash);
+    auto const playing = probe("read", input(0));
+    host.render({playing, input(1)});
 
     EXPECT_EQ(host.runtime->applyInstructions({
-        elem::js::Array{0.0, readId, "probe"},
-        elem::js::Array{0.0, inputId, "in"},
-        setInputs(readId, {{inputId, 0.0}}),
-        elem::js::Array{3.0, readId, "name", "read"},
-        elem::js::Array{3.0, 12345.0, "name", "x"},
-    }), elem::ReturnCode::NodeNotFound());
+        elem::js::Array{6.0, double(playing->hash), double(input(1)->hash), 0.0},
+        elem::js::Array(1, 5.0),
+    }), elem::ReturnCode::InvariantViolation());
 
-    // The renderer sees that the nodes exist, so it doesn't send their inputs again
-    host.render({read});
-    host.process(ramp(0));
+    host.process(ramp(0), ramp(0, -1.0f));
     EXPECT_EQ(host.recorded["read"], ramp(0));
-}
-
-TEST(PortTests, SetInputsReplacesAllTheInputsOfAnyNode) {
-    Host<> host;
-    auto const sum = add({input(0), input(1)});
-    auto const sumId = double(sum->hash);
-    auto const id0 = double(input(0)->hash);
-    auto const id1 = double(input(1)->hash);
-    auto const apply = [&](std::vector<std::pair<double, double>> const& inputs) {
-        return host.runtime->applyInstructions({setInputs(sumId, inputs), elem::js::Array(1, 5.0)});
-    };
-
-    host.render({probe("read", sum)});
-    host.process(constant(1.0f), constant(10.0f));
-    EXPECT_EQ(host.recorded["read"], constant(11.0f));
-
-    // The same input can be used more than once
-    EXPECT_EQ(apply({{id1, 0}, {id0, 0}, {id1, 0}}), elem::ReturnCode::Ok());
-    host.process(constant(1.0f), constant(10.0f));
-    EXPECT_EQ(host.recorded["read"], constant(21.0f));
-
-    EXPECT_EQ(apply({{id0, 0}}), elem::ReturnCode::Ok());
-    host.process(constant(1.0f), constant(10.0f));
-    EXPECT_EQ(host.recorded["read"], constant(1.0f));
-
-    // Nothing refers to the second input any more
-    host.runtime->gc();
-    EXPECT_EQ(countNodes(*host.runtime, "in"), 1);
-    EXPECT_EQ(apply({{id1, 0}}), elem::ReturnCode::NodeNotFound());
-}
-
-TEST(PortTests, RejectsMalformedAndUnknownInstructions) {
-    Host<> host;
-    host.render({input(0)});
-    auto const id = double(input(0)->hash);
-
-    for (auto const& instruction : {
-        elem::js::Array{6.0, id, id},
-        elem::js::Array{6.0, id, elem::js::Array{id, 0.0}},
-        // This was APPEND_CHILD
-        elem::js::Array{2.0, id, id, 0.0},
-    }) {
-        EXPECT_EQ(host.runtime->applyInstructions(elem::js::Array(1, instruction)), elem::ReturnCode::InvalidInstructionFormat());
-    }
 }
 
 TEST(PortTests, SmoothingEasesFromTheOldInputToTheNewOne) {

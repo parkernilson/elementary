@@ -34,7 +34,7 @@ function sortInstructionBatch(x) {
 
   // This is an odd sort step; in particular, we only sort here within each
   // type of instruction. That is, createNodes all come before deleteNodes, all come before
-  // setInputs, etc, in the snapshot files. The Renderer instance, via its getPackedInstructions
+  // appendChilds, etc, in the snapshot files. The Renderer instance, via its getPackedInstructions
   // method, provides that group-level sort during render. However, the snapshots then sort
   // within those groups according to hash values so that our tests are not coupled to the traversal
   // order of the reconciler. This whole thing is temporary anyway; once we finish the v3 refactor,

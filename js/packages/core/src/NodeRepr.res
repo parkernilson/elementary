@@ -48,9 +48,9 @@ let create = (kind, props: 'a, children: array<t>): t => {
     kind,
     hash: HashUtils.hashNode(.
       seed,
-      HashUtils.hashIncludesChildren(kind)
-        ? Belt.List.map(childrenList, n => HashUtils.mixNumber(. n.hash, n.outputChannel))
-        : list{},
+      HashUtils.isPort(kind)
+        ? list{}
+        : Belt.List.map(childrenList, n => HashUtils.mixNumber(. n.hash, n.outputChannel)),
     ),
     graphHash: HashUtils.hashNode(.
       seed,

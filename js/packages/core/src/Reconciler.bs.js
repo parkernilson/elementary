@@ -18,23 +18,24 @@ var RenderDelegate = {};
 
 function mount(delegate, node) {
   var nodeMap = delegate.getNodeMap();
-  var isNew = !nodeMap.has(node.hash);
-  if (isNew) {
-    delegate.createNode(node.hash, node.kind);
-    HashUtils.updateNodeProps(delegate, node.hash, {}, node.props);
-    nodeMap.set(node.hash, NodeRepr.shallowCopy(node));
-  } else {
+  var isPort = HashUtils.isPort(node.kind);
+  if (nodeMap.has(node.hash)) {
     var existing = nodeMap.get(node.hash);
     HashUtils.updateNodeProps(delegate, existing.hash, existing.props, node.props);
+  } else {
+    delegate.createNode(node.hash, node.kind);
+    HashUtils.updateNodeProps(delegate, node.hash, {}, node.props);
+    if (!isPort) {
+      Belt_List.forEach(node.children, (function (child) {
+              delegate.appendChild(node.hash, child.hash, child.outputChannel);
+            }));
+    }
+    nodeMap.set(node.hash, NodeRepr.shallowCopy(node));
   }
-  if (!HashUtils.hashIncludesChildren(node.kind) || isNew && node.children !== /* [] */0) {
-    delegate.setInputs(node.hash, Belt_List.toArray(Belt_List.map(node.children, (function (child) {
-                    return [
-                            child.hash,
-                            child.outputChannel
-                          ];
-                  }))));
-    return ;
+  if (isPort) {
+    return Belt_List.forEach(node.children, (function (child) {
+                  delegate.setPortInput(node.hash, child.hash, child.outputChannel);
+                }));
   }
 }
 

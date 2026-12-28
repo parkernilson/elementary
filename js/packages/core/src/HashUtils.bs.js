@@ -26,8 +26,8 @@ function hashString(seed, s) {
   return r;
 }
 
-function hashIncludesChildren(kind) {
-  return kind !== "port";
+function isPort(kind) {
+  return kind === "port";
 }
 
 function hashKindAndProps(kind, props) {
@@ -54,7 +54,7 @@ export {
   finalize ,
   mixNumber ,
   hashString ,
-  hashIncludesChildren ,
+  isPort ,
   hashKindAndProps ,
   hashNode ,
   hashMemoInputs ,

@@ -32,8 +32,8 @@ let hashString = (. seed: int, s: string): int => {
   r.contents
 }
 
-// A port keeps its hash when its input changes, see `port` in lib/core.ts
-let hashIncludesChildren = (kind: string): bool => kind !== "port"
+// A port's hash leaves out its input, see `port` in lib/core.ts
+let isPort = (kind: string): bool => kind === "port"
 
 // Hashes a node without its children
 let hashKindAndProps = (. kind: string, props: Js.Dict.t<'a>): int => {

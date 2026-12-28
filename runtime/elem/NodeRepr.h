@@ -52,7 +52,7 @@ namespace elem {
                 childGraphHashes.push_back(HashUtils::mixNumber(child->graphHash, child->outputChannel));
             }
 
-            if (!HashUtils::hashIncludesChildren(kind)) {
+            if (HashUtils::isPort(kind)) {
                 childHashes.clear();
             }
 

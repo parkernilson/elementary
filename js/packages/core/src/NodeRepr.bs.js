@@ -11,9 +11,9 @@ function create(kind, props, children) {
   var seed = HashUtils.hashKindAndProps(kind, props);
   return {
           symbol: symbol,
-          hash: HashUtils.hashNode(seed, HashUtils.hashIncludesChildren(kind) ? Belt_List.map(childrenList, (function (n) {
+          hash: HashUtils.hashNode(seed, HashUtils.isPort(kind) ? /* [] */0 : Belt_List.map(childrenList, (function (n) {
                         return HashUtils.mixNumber(n.hash, n.outputChannel);
-                      })) : /* [] */0),
+                      }))),
           graphHash: HashUtils.hashNode(seed, Belt_List.map(childrenList, (function (n) {
                       return HashUtils.mixNumber(n.graphHash, n.outputChannel);
                     }))),
