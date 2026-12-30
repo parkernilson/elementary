@@ -142,8 +142,11 @@ class Delegate {
     this.batch.commitUpdates.push([InstructionTypes.COMMIT_UPDATES]);
   }
 
-  // Forgets nodes that the engine has collected. The engine also disconnects them from any
-  // ports, so those inputs must be sent again if they come back.
+  // Forgets the nodes that the engine has garbage collected.
+  //
+  // The engine can collect a port's input and keep the port, which then has no input (see
+  // `Runtime::gc`). So we also forget that we sent that input. Otherwise, rendering the same
+  // input again would look like no change, and the port would never get it back.
   prune(nodeIds) {
     const pruned = new Set(nodeIds);
 

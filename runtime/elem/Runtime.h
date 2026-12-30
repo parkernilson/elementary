@@ -318,9 +318,17 @@ namespace elem
                     }
                 }
 
-                // A node that's still in use normally keeps its children in use too. But a port
-                // may be held only by an old render sequence, which has the input it had then
-                // and not the one that it was given last.
+                // Disconnect this node from any port that has it as its input. Other nodes always
+                // keep their children in use, but a port can outlive its latest input if that
+                // input never played. For example, with port `p` behind another port:
+                //
+                // 1. `p` is playing with input A.
+                // 2. We render with input B. Here `p` is now connected to B, but the audio thread
+                //    still plays the old render sequence, which holds `p` and A.
+                // 3. Before the audio thread switches, we render without `p`. The render sequence
+                //    that held B is thrown away without being played.
+                // 4. We collect B, because nothing uses it. `p` is still playing, so it stays, and
+                //    would be left connected to a node that no longer exists.
                 for (auto& outlet : entry.outlets) {
                     if (auto parent = nodeTable.find(outlet.destination); parent != nodeTable.end()) {
                         auto& inlets = parent->second.inlets;
