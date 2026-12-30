@@ -343,6 +343,7 @@ namespace elem::lib {
      *
      * When the child graph of the port changes, it is rendered immediately in the next render sequence
      * without cross-fading. This can click if the port carries audio.
+     * Cross-fading may be added later, see https://github.com/parkernilson/elementary/issues/13
      *
      * @param x The node this port makes into a sub-root. Port passes the output of x through.
      */
