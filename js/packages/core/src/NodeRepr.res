@@ -11,9 +11,6 @@ external asDict: {..} => Js.Dict.t<'a> = "%identity"
 type rec t = {
   symbol: string,
   hash: int,
-  // Like the hash, but it also depends on the inputs of ports, wherever they are below this
-  // node. Nodes that share a hash can only be the same node if they share this too.
-  graphHash: int,
   kind: string,
   props: props,
   outputChannel: int,
@@ -36,7 +33,9 @@ let symbol = "__ELEM_NODE__"
 @genType
 let create = (kind, props: 'a, children: array<t>): t => {
   let childrenList = Belt.List.fromArray(children)
-  let seed = HashUtils.hashKindAndProps(. kind, asDict(props))
+
+  // A port keeps its hash when its input changes
+  let hashedChildren = HashUtils.isPort(kind) ? list{} : childrenList
 
   // Here we make sure that a node's hash depends of course on its type, props, and children,
   // but importantly also depends on the outputChannel that we're addressing on each of those
@@ -47,14 +46,9 @@ let create = (kind, props: 'a, children: array<t>): t => {
     symbol,
     kind,
     hash: HashUtils.hashNode(.
-      seed,
-      HashUtils.isPort(kind)
-        ? list{}
-        : Belt.List.map(childrenList, n => HashUtils.mixNumber(. n.hash, n.outputChannel)),
-    ),
-    graphHash: HashUtils.hashNode(.
-      seed,
-      Belt.List.map(childrenList, n => HashUtils.mixNumber(. n.graphHash, n.outputChannel)),
+      kind,
+      asDict(props),
+      Belt.List.map(hashedChildren, n => HashUtils.mixNumber(. n.hash, n.outputChannel)),
     ),
     props: asPropsType(props),
     outputChannel: 0,

@@ -30,18 +30,11 @@ function isPort(kind) {
   return kind === "port";
 }
 
-function hashKindAndProps(kind, props) {
+function hashNode(kind, props, children) {
   var r = hashString(-2128831035, kind);
   var k = Js_dict.get(props, "key");
-  if (k !== undefined && Js_types.test(k, /* String */4)) {
-    return hashString(r, k);
-  } else {
-    return hashString(r, Js_option.getExn(JSON.stringify(props)));
-  }
-}
-
-function hashNode(seed, children) {
-  return Belt_List.reduceU(children, seed, mixNumber) & 2147483647;
+  var r2 = k !== undefined && Js_types.test(k, /* String */4) ? hashString(r, k) : hashString(r, Js_option.getExn(JSON.stringify(props)));
+  return Belt_List.reduceU(children, r2, mixNumber) & 2147483647;
 }
 
 function hashMemoInputs(props, children) {
@@ -55,7 +48,6 @@ export {
   mixNumber ,
   hashString ,
   isPort ,
-  hashKindAndProps ,
   hashNode ,
   hashMemoInputs ,
 }

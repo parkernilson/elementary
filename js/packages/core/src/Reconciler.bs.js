@@ -14,6 +14,8 @@ var $$Map = {
   valuesArray: valuesArray
 };
 
+var $$Set = {};
+
 var RenderDelegate = {};
 
 function mount(delegate, node) {
@@ -39,7 +41,17 @@ function mount(delegate, node) {
   }
 }
 
-function collect(nodes, _ns) {
+function haveSameInputs(a, b) {
+  return Belt_List.eq(a.children, b.children, (function (x, y) {
+                if (x.hash === y.hash) {
+                  return x.outputChannel === y.outputChannel;
+                } else {
+                  return false;
+                }
+              }));
+}
+
+function collect(nodes, visited, _ns) {
   while(true) {
     var ns = _ns;
     if (!ns) {
@@ -47,14 +59,16 @@ function collect(nodes, _ns) {
     }
     var rest = ns.tl;
     var n = ns.hd;
-    if (nodes.has(n.hash)) {
-      if (nodes.get(n.hash).graphHash !== n.graphHash) {
-        Js_exn.raiseError("Two ports have the same name but different inputs");
-      }
+    if (visited.has(n)) {
       _ns = rest;
       continue ;
     }
-    nodes.set(n.hash, n);
+    visited.add(n);
+    if (!nodes.has(n.hash)) {
+      nodes.set(n.hash, n);
+    } else if (HashUtils.isPort(n.kind) && !haveSameInputs(nodes.get(n.hash), n)) {
+      Js_exn.raiseError("Two ports have the same name but different inputs");
+    }
     _ns = Belt_List.concat(n.children, rest);
     continue ;
   };
@@ -69,7 +83,7 @@ function renderWithDelegate(delegate, graphs, rootFadeInMs, rootFadeOutMs) {
                       fadeOutMs: rootFadeOutMs
                     }, [g]);
         }));
-  collect(nodes, roots);
+  collect(nodes, new Set(), roots);
   Belt_Array.forEach(valuesArray(nodes), (function (n) {
           mount(delegate, n);
         }));
@@ -81,8 +95,10 @@ function renderWithDelegate(delegate, graphs, rootFadeInMs, rootFadeOutMs) {
 
 export {
   $$Map ,
+  $$Set ,
   RenderDelegate ,
   mount ,
+  haveSameInputs ,
   collect ,
   renderWithDelegate ,
 }

@@ -20,7 +20,6 @@ export abstract class props { protected opaque!: any }; /* simulate opaque types
 export type t = {
   readonly symbol: string; 
   readonly hash: number; 
-  readonly graphHash: number; 
   readonly kind: string; 
   readonly props: props; 
   readonly outputChannel: number; 

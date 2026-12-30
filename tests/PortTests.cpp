@@ -384,6 +384,18 @@ TEST(PortTests, RejectsPortsWithTheSameNameAndDifferentInputs) {
     host.render({add({port("p", input(1)), port("p", input(1))})});
 }
 
+TEST(PortTests, VisitsASharedNodeOnce) {
+    Host<> host;
+    auto x = port("p", input(0));
+
+    // There are 2^40 paths through this graph
+    for (int i = 0; i < 40; ++i)
+        x = node("add", {{"key", std::to_string(i)}}, {x, x});
+
+    // The root, the sums, the port and its input
+    EXPECT_EQ(host.renderer.renderGraph({x}).nodesAdded, 43);
+}
+
 TEST(PortTests, ANewInputDoesNotInterruptACapture) {
     Host<> host;
     auto const graph = [](int channel) -> Graph {

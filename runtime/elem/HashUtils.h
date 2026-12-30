@@ -43,13 +43,9 @@ namespace elem::HashUtils {
         return kind == "port";
     }
 
-    // Hashes a node without its children
-    static NodeId hashKindAndProps(std::string const &kind, const js::Object &props) {
-        return hashProps(hashString(kFnvOffsetBasis, kind), props);
-    }
-
-    // Completes a node's hash with those of its children
-    static NodeId hashNode(NodeId r, const std::vector<NodeId> &children) {
+    static NodeId hashNode(std::string const &kind, const js::Object &props, const std::vector<NodeId> &children) {
+        NodeId r = hashString(kFnvOffsetBasis, kind);
+        r = hashProps(r, props);
         for (const auto child: children) {
             r = mixNumber(r, child);
         }

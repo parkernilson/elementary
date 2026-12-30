@@ -15,6 +15,16 @@ module Map = {
   }
 }
 
+// External interface for ES6 Set
+module Set = {
+  type t<'a>
+
+  @new external make: unit => t<'a> = "Set"
+
+  @send external has: (t<'a>, 'a) => bool = "has"
+  @send external add: (t<'a>, 'a) => () = "add"
+}
+
 // External interface for the RendererDelegate instance that we receive in renderWithDelegate
 module RenderDelegate = {
   type t
@@ -62,21 +72,33 @@ let mount = (delegate: RenderDelegate.t, node: NodeRepr.t) => {
   }
 }
 
-// Collects each distinct node in the graph, in pre-order
-let rec collect = (nodes: Map.t<int, NodeRepr.t>, ns: list<NodeRepr.t>) => {
+let haveSameInputs = (a: NodeRepr.t, b: NodeRepr.t) =>
+  Belt.List.eq(a.children, b.children, (x, y) =>
+    x.hash === y.hash && x.outputChannel === y.outputChannel
+  )
+
+// Collects the first node with each hash, in pre-order.
+//
+// Two nodes with the same hash can still have ports with different inputs below them, so we
+// visit every node object, and not only the ones that we collect.
+let rec collect = (
+  nodes: Map.t<int, NodeRepr.t>,
+  visited: Set.t<NodeRepr.t>,
+  ns: list<NodeRepr.t>,
+) => {
   switch ns {
   | list{} => ()
-  | list{n, ...rest} if Map.has(nodes, n.hash) => {
-      // This can only differ if a port has two inputs, here or further down
-      if Map.get(nodes, n.hash).graphHash !== n.graphHash {
+  | list{n, ...rest} if Set.has(visited, n) => collect(nodes, visited, rest)
+  | list{n, ...rest} => {
+      Set.add(visited, n)
+
+      if !Map.has(nodes, n.hash) {
+        Map.set(nodes, n.hash, n)
+      } else if HashUtils.isPort(n.kind) && !haveSameInputs(Map.get(nodes, n.hash), n) {
         Js.Exn.raiseError("Two ports have the same name but different inputs")
       }
 
-      collect(nodes, rest)
-    }
-  | list{n, ...rest} => {
-      Map.set(nodes, n.hash, n)
-      collect(nodes, Belt.List.concat(n.children, rest))
+      collect(nodes, visited, Belt.List.concat(n.children, rest))
     }
   }
 }
@@ -98,7 +120,7 @@ let renderWithDelegate = (delegate, graphs, rootFadeInMs, rootFadeOutMs) => {
   //
   // We collect the whole graph before mounting any of it, so that an invalid graph changes
   // nothing.
-  collect(nodes, roots)
+  collect(nodes, Set.make(), roots)
   Belt.Array.forEach(Map.valuesArray(nodes), n => mount(delegate, n))
 
   RenderDelegate.activateRoots(delegate, Belt.List.toArray(Belt.List.map(roots, r => r.hash)))

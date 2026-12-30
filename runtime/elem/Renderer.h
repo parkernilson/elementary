@@ -4,6 +4,7 @@
 #include <chrono>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "Runtime.h"
 #include "NodeRepr.h"
@@ -102,6 +103,8 @@ namespace elem {
 
         static void updateNodeProps(NodeId hash, const js::Object& oldProps, const js::Object& newProps, InstructionBatch &batch);
 
+        static bool haveSameInputs(const NodeRepr &a, const NodeRepr &b);
+
         void mount(const NodeRepr &node, InstructionBatch &batch);
 
         std::shared_ptr<Runtime<FloatType> > mRuntime;
@@ -119,6 +122,14 @@ namespace elem {
                 batch.setProperty.emplace_back(makeSetPropertyInstruction(hash, key, value));
             }
         }
+    }
+
+    template<typename FloatType>
+    bool Renderer<FloatType>::haveSameInputs(const NodeRepr &a, const NodeRepr &b) {
+        return std::equal(a.children.begin(), a.children.end(), b.children.begin(), b.children.end(),
+                          [](const auto &x, const auto &y) {
+                              return x->hash == y->hash && x->outputChannel == y->outputChannel;
+                          });
     }
 
     template<typename FloatType>
@@ -152,8 +163,10 @@ namespace elem {
     RenderResult Renderer<FloatType>::renderGraph(std::vector<std::shared_ptr<NodeRepr>> graphs, const RenderOptions options) {
         auto const t0 = std::chrono::steady_clock::now();
 
-        // Maps the hash of each visited node to its graph hash
-        std::unordered_map<NodeId, NodeId> visited;
+        // Two nodes with the same hash can still have ports with different inputs below them, so
+        // we visit every node object, but mount only the first one with each hash.
+        std::unordered_set<const NodeRepr *> visited;
+        std::unordered_map<NodeId, const NodeRepr *> mounted;
         InstructionBatch instructions;
 
         // Wrap the roots of the graph in root-type nodes
@@ -184,18 +197,17 @@ namespace elem {
             const auto node = stack.back();
             stack.pop_back();
 
-            if (const auto [found, isNew] = visited.try_emplace(node->hash, node->graphHash); !isNew) {
-                // This can only differ if a port has two inputs, here or further down
-                if (found->second != node->graphHash) {
-                    RenderResult rejected;
-                    rejected.result = ReturnCode::DuplicatePort();
-                    return rejected;
-                }
-
+            if (!visited.insert(node.get()).second) {
                 continue;
             }
 
-            mount(*node, instructions);
+            if (const auto [first, isNew] = mounted.try_emplace(node->hash, node.get()); isNew) {
+                mount(*node, instructions);
+            } else if (HashUtils::isPort(node->kind) && !haveSameInputs(*first->second, *node)) {
+                RenderResult rejected;
+                rejected.result = ReturnCode::DuplicatePort();
+                return rejected;
+            }
 
             for (const auto &child: node->children) {
                 stack.push_back(child);

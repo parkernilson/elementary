@@ -35,18 +35,15 @@ let hashString = (. seed: int, s: string): int => {
 // A port's hash leaves out its input, see `port` in lib/core.ts
 let isPort = (kind: string): bool => kind === "port"
 
-// Hashes a node without its children
-let hashKindAndProps = (. kind: string, props: Js.Dict.t<'a>): int => {
+@genType
+let hashNode = (. kind: string, props: Js.Dict.t<'a>, children: list<int>): int => {
   let r = hashString(. 0x811c9dc5, kind)
-  switch Js.Dict.get(props, "key") {
+  let r2 = switch Js.Dict.get(props, "key") {
     | Some(k) if Js.Types.test(k, String) => hashString(. r, k)
     | _ => hashString(. r, Js.Option.getExn(Js.Json.stringifyAny(props)))
   }
-}
 
-// Completes a node's hash with those of its children
-let hashNode = (. seed: int, children: list<int>): int => {
-  finalize(Belt.List.reduceU(children, seed, mixNumber))
+  finalize(Belt.List.reduceU(children, r2, mixNumber))
 }
 
 @genType
