@@ -286,6 +286,25 @@ TEST(PortTests, OnlyRebuildsWhenAnInputChanges) {
     EXPECT_EQ(numSequences(), 2);
 }
 
+TEST(PortTests, TheRuntimeReportsTheInputOfAPort) {
+    Host<> host;
+    auto const p = port("p", input(0))->hash;
+    EXPECT_EQ(host.runtime->findPortInput(p), nullptr);
+
+    for (int channel : {0, 1}) {
+        host.render({port("p", input(channel))});
+        auto const* current = host.runtime->findPortInput(p);
+        ASSERT_NE(current, nullptr);
+        EXPECT_EQ(current->source, input(channel)->hash);
+        EXPECT_EQ(current->outletChannel, size_t(0));
+    }
+
+    // Other nodes aren't ports, even if they have inputs
+    auto const sum = add({input(0), input(1)});
+    host.render({sum});
+    EXPECT_EQ(host.runtime->findPortInput(sum->hash), nullptr);
+}
+
 TEST(PortTests, OldInputsAndFinishedRootsAreCollected) {
     Host<> host;
     auto const graph = [](Node source) -> Graph { return {probe("read", port("p", std::move(source)))}; };

@@ -60,6 +60,9 @@ namespace elem
         GraphNode<FloatType> const* findNode(NodeId const& id);
         const std::set<NodeId>& getCurrentRoots();
 
+        // Returns the current input of a port, or nullptr if it doesn't have one
+        InletConnection const* findPortInput(NodeId const& portId);
+
         // Run the internal audio processing callback
         void process(
             const FloatType** inputChannelData,
@@ -252,6 +255,17 @@ namespace elem
     template <typename FloatType>
     const std::set<NodeId>& Runtime<FloatType>::getCurrentRoots() {
         return currentRoots;
+    }
+
+    template <typename FloatType>
+    InletConnection const* Runtime<FloatType>::findPortInput(NodeId const& portId) {
+        auto const port = nodeTable.find(portId);
+
+        if (port == nodeTable.end() || !HashUtils::isPort(port->second.node->getKind()) || port->second.inlets.empty()) {
+            return nullptr;
+        }
+
+        return &port->second.inlets.front();
     }
 
     template <typename FloatType>

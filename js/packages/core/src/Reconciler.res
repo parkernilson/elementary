@@ -63,8 +63,8 @@ let mount = (delegate: RenderDelegate.t, node: NodeRepr.t) => {
     HashUtils.updateNodeProps(delegate, existing.hash, existing.props, node.props)
   }
 
-  // A port's input can change without its hash changing, so always send it. The engine
-  // ignores an input that is already connected.
+  // A port's input can change without its hash changing, so always report it. The
+  // RenderDelegate only needs to send it to the engine if it changed.
   if isPort {
     Belt.List.forEach(node.children, child => {
       RenderDelegate.setPortInput(delegate, node.hash, child.hash, child.outputChannel)

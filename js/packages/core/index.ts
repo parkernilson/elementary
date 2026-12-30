@@ -60,11 +60,16 @@ class Delegate {
   public nodeMap: Map<number, any>;
 
   private currentActiveRoots: Set<number>;
+
+  // The input that we last sent for each port, as [childHash, childOutputChannel]
+  private portInputs: Map<number, [number, number]>;
+
   private batch: any;
 
   constructor() {
     this.nodeMap = new Map();
     this.currentActiveRoots = new Set();
+    this.portInputs = new Map();
 
     this.clear();
   }
@@ -97,9 +102,16 @@ class Delegate {
     this.batch.appendChild.push([InstructionTypes.APPEND_CHILD, parentHash, childHash, childOutputChannel]);
   }
 
-  // Sets the input of a port. This is sent on every render, and the engine ignores it if
-  // the input is already connected.
+  // Sets the input of a port. This is called on every render, and we push the instruction
+  // only if the input changed.
   setPortInput(portHash, childHash, childOutputChannel) {
+    const current = this.portInputs.get(portHash);
+
+    if (current && current[0] === childHash && current[1] === childOutputChannel) {
+      return;
+    }
+
+    this.portInputs.set(portHash, [childHash, childOutputChannel]);
     this.batch.setPortInput.push([InstructionTypes.SET_PORT_INPUT, portHash, childHash, childOutputChannel]);
   }
 
@@ -125,6 +137,25 @@ class Delegate {
 
   commitUpdates() {
     this.batch.commitUpdates.push([InstructionTypes.COMMIT_UPDATES]);
+  }
+
+  // Forgets nodes that the engine has collected. The engine also disconnects them from any
+  // ports, so those inputs must be sent again if they come back.
+  prune(nodeIds) {
+    const pruned = new Set(nodeIds);
+
+    pruned.forEach((n: number) => this.nodeMap.delete(n));
+    this.portInputs.forEach(([childHash], portHash) => {
+      if (pruned.has(portHash) || pruned.has(childHash)) {
+        this.portInputs.delete(portHash);
+      }
+    });
+  }
+
+  // After a failed update we don't know which inputs the ports have, so send them all again
+  // on the next render.
+  forgetPortInputs() {
+    this.portInputs.clear();
   }
 
   getPackedInstructions() {
@@ -222,7 +253,14 @@ class Renderer {
     // Invoke message passing
     const instructions = this._delegate.getPackedInstructions();
 
-    return Promise.resolve(this._sendMessage(instructions)).then((result) => {
+    return Promise.resolve(this._sendMessage(instructions)).catch((e) => {
+      this._delegate.forgetPortInputs();
+      throw e;
+    }).then((result) => {
+      if (result && result.success === false) {
+        this._delegate.forgetPortInputs();
+      }
+
       // Pack render stats with the result of the message passing
       return {
         result,
@@ -235,9 +273,7 @@ class Renderer {
   }
 
   prune(nodeIds) {
-    nodeIds.forEach((n) => {
-      this._delegate.nodeMap.delete(n);
-    });
+    this._delegate.prune(nodeIds);
   }
 }
 

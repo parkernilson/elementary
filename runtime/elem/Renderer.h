@@ -136,11 +136,15 @@ namespace elem {
     void Renderer<FloatType>::mount(const NodeRepr &node, InstructionBatch &batch) {
         auto const isPort = HashUtils::isPort(node.kind);
 
-        // A port's input can change without its hash changing, so always send it. The runtime
-        // ignores an input that is already connected.
+        // A port's input can change without its hash changing, so check it even if the port exists
         if (isPort) {
+            const auto *current = mRuntime->findPortInput(node.hash);
+
             for (const auto &child: node.children) {
-                batch.setPortInput.emplace_back(makeSetPortInputInstruction(node.hash, child->hash, child->outputChannel));
+                if (current == nullptr || current->source != child->hash
+                    || current->outletChannel != static_cast<size_t>(child->outputChannel)) {
+                    batch.setPortInput.emplace_back(makeSetPortInputInstruction(node.hash, child->hash, child->outputChannel));
+                }
             }
         }
 
