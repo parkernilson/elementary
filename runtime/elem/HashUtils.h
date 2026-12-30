@@ -38,7 +38,6 @@ namespace elem::HashUtils {
         return n & 0x7fffffff;
     }
 
-    // A port's hash leaves out its input, see elem::lib::port
     static bool isPort(std::string const &kind) {
         return kind == "port";
     }

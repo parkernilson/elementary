@@ -32,7 +32,6 @@ let hashString = (. seed: int, s: string): int => {
   r.contents
 }
 
-// A port's hash leaves out its input, see `port` in lib/core.ts
 let isPort = (kind: string): bool => kind === "port"
 
 @genType

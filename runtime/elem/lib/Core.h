@@ -322,17 +322,33 @@ namespace elem::lib {
         smoothMs,   std::optional<js::Number>
     )
 
-    // Passes its input through, and keeps its identity when that input changes.
-    //
-    // A node normally loses its state when any of its inputs change. A port's identity comes only
-    // from its name, so the nodes after it keep their state, as in
-    // `seq2(seqProps, port({"clock"}, clock), port({"reset"}, reset))`.
-    //
-    // A new input is heard at once, which can click if it's audio. Set `smoothMs` to ease in from
-    // the last value of the old input instead; about 5 is enough to prevent clicks. Leave it out
-    // for clocks, gates and triggers, because a value that eases upwards counts as many triggers.
-    //
-    // Rendering fails if two ports have the same name but different inputs.
+    /**
+     * Turns its child node into a sub-root, meaning that changes to the structure of the child's graph
+     * do not change the identity of the parent graph, which lets you change the child graph without
+     * resetting the state of the parent graph.
+     *
+     * This is very useful if you want to have swappable inputs for a stateful node.
+     *
+     * For example, to create a sequencer with interchangeable clock and reset sources:
+     * ```
+     * seq2(props, port({"unique-clock-port-1"}, clock), port({"unique-reset-port-1"}, reset))
+     * ```
+     *
+     * Without ports, changing the structure of the graph by changing the clock and reset inputs would
+     * change the identity of the seq2 node causing a new one to be constructed (losing the internal state,
+     * including what the current step count is).
+     *
+     * The port must have a name that is globally unique to avoid conflicts with other ports, since the
+     * port's identity is defined by its name. Rendering fails if two ports have the same name but
+     * different inputs.
+     *
+     * When the child graph of the port changes, it is rendered immediately in the next render sequence
+     * without cross-fading. Set `smoothMs` to ease in from the last value of the old input if needed;
+     * about 5ms is enough to prevent clicks. Leave it out for clocks, gates and triggers, because a
+     * value that eases upwards could count as many triggers.
+     *
+     * @param x The node this port makes into a sub-root. Port passes the output of x through.
+     */
     static NodeReprSPtr port(PortProps props, ElemNode x) {
         auto const key = props.name;
         auto obj = props.takeJsObject();
