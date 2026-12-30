@@ -1,8 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -56,17 +54,6 @@ namespace {
             steps.push_back(elem::js::Number(i));
 
         return node("seq2", {{"seq", steps}, {"hold", true}}, {std::move(clock), std::move(reset)});
-    }
-
-    Node smoothPort(Node x, double smoothMs) {
-        return elem::lib::port({std::string("p"), smoothMs}, std::move(x));
-    }
-
-    float largestStep(std::vector<float> const& xs) {
-        float result = 0;
-        for (size_t i = 1; i < xs.size(); ++i)
-            result = std::max(result, std::abs(xs[i] - xs[i - 1]));
-        return result;
     }
 
     template <typename FloatType>
@@ -502,65 +489,4 @@ TEST(PortTests, OnlyAPortCanHaveItsInputReplaced) {
 
     host.process(ramp(0), ramp(0, -1.0f));
     EXPECT_EQ(host.recorded["read"], ramp(0));
-}
-
-TEST(PortTests, SmoothingEasesFromTheOldInputToTheNewOne) {
-    Host<> host;
-    std::vector<float> heard;
-    auto const run = [&](int channel, double smoothMs, int blocks) {
-        host.render({probe("read", smoothPort(input(channel), smoothMs))});
-        for (int i = 0; i < blocks; ++i) {
-            host.process(constant(1.0f), constant(-3.0f));
-            heard.insert(heard.end(), host.recorded["read"].begin(), host.recorded["read"].end());
-        }
-    };
-
-    // The first input doesn't ease in
-    run(0, 5, 2);
-    EXPECT_EQ(heard, Signal<float>(2 * blockSize, 1.0f));
-
-    // 5ms is 220 samples, which is more than 3 blocks
-    run(1, 5, 5);
-    EXPECT_LE(largestStep(heard), 4.0f / 220 + 1e-4f);
-    EXPECT_GT(heard[2 * blockSize + 100], -3.0f);
-    EXPECT_EQ(host.recorded["read"], constant(-3.0f));
-
-    // It can turn around partway, and rendering the same input again doesn't restart it
-    run(0, 5, 1);
-    run(1, 5, 1);
-    run(1, 5, 4);
-    EXPECT_LE(largestStep(heard), 4.0f / 220 + 1e-4f);
-    EXPECT_EQ(host.recorded["read"], constant(-3.0f));
-
-    // The port stays the same node when only the time changes, and 0 turns it off
-    EXPECT_EQ(host.renderer.renderGraph({probe("read", smoothPort(input(1), 0))}).nodesAdded, 0);
-    run(0, 0, 1);
-    EXPECT_EQ(host.recorded["read"], constant(1.0f));
-}
-
-TEST(PortTests, SmoothingFollowsAMovingInput) {
-    Host<> host;
-    host.render({probe("read", smoothPort(input(0), 1))});
-    host.process(constant(0.5f));
-    host.render({probe("read", smoothPort(input(1), 1))});
-
-    // 1ms is 45 samples, and after that the signal is untouched
-    host.process(constant(0.5f), ramp(0));
-    auto const read = host.recorded["read"];
-    EXPECT_FLOAT_EQ(read.front(), 0.5f);
-    EXPECT_TRUE(std::equal(read.begin() + 46, read.end(), ramp(0).begin() + 46));
-}
-
-TEST(PortTests, SmoothingSkipsInvalidValues) {
-    for (float const bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
-        Host<> host;
-        host.render({probe("read", smoothPort(input(0), 5))});
-        host.process(constant(bad));
-        host.render({probe("read", smoothPort(input(1), 5))});
-        host.process(constant(bad), ramp(0));
-        EXPECT_EQ(host.recorded["read"], ramp(0));
-    }
-
-    Host<> host;
-    EXPECT_EQ(host.renderer.renderGraph({smoothPort(input(0), -1)}).result, elem::ReturnCode::InvalidPropertyValue());
 }

@@ -318,8 +318,7 @@ namespace elem::lib {
 
     DEFINE_PROPS_STRUCT(
         PortProps,
-        name,       Required<std::string>,
-        smoothMs,   std::optional<js::Number>
+        name,       Required<std::string>
     )
 
     /**
@@ -343,9 +342,7 @@ namespace elem::lib {
      * different inputs.
      *
      * When the child graph of the port changes, it is rendered immediately in the next render sequence
-     * without cross-fading. Set `smoothMs` to ease in from the last value of the old input if needed;
-     * about 5ms is enough to prevent clicks. Leave it out for clocks, gates and triggers, because a
-     * value that eases upwards could count as many triggers.
+     * without cross-fading. This can click if the port carries audio.
      *
      * @param x The node this port makes into a sub-root. Port passes the output of x through.
      */
