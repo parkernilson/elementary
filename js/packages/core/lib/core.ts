@@ -302,10 +302,10 @@ export function tapOut(
 
 /**
  * Turns its child node into a sub-root, meaning that changes to the structure of the child's graph 
- * do not change the identity of the parent graph. 
+ * do not change the identity of the parent graph, which lets you change the child graph without
+ * resetting the state of the parent graph.
  * 
- * This is good for when you want to be able to change some the inputs to a node without resetting 
- * its state.
+ * This is very useful if you want to have swappable inputs for a stateful node.
  * 
  * For example, to create a sequencer with interchangeable clock and reset sources:
  * ```
@@ -320,10 +320,10 @@ export function tapOut(
  * port's identity is defined by its name. Rendering fails if two ports have the same name but 
  * different inputs.
  * 
- * When the child graph of the port changes, it is rendered immediately without cross-fading. 
- * Set `smoothMs` to ease in from the last value of the old input if needed; about 5ms is enough to 
- * prevent clicks. Leave it out for clocks, gates and triggers, because a value that eases upwards 
- * could count as many triggers.
+ * When the child graph of the port changes, it is rendered immediately in the next render sequence
+ * without cross-fading. Set `smoothMs` to ease in from the last value of the old input if needed; 
+ * about 5ms is enough to prevent clicks. Leave it out for clocks, gates and triggers, because a 
+ * value that eases upwards could count as many triggers.
  * 
  * @param x The node this port makes into a sub-root. Port passes the output of x through.
  */
