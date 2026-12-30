@@ -102,8 +102,11 @@ class Delegate {
     this.batch.appendChild.push([InstructionTypes.APPEND_CHILD, parentHash, childHash, childOutputChannel]);
   }
 
-  // Sets the input of a port. This is called on every render, and we push the instruction
-  // only if the input changed.
+  // Sets the input of a port. This is called for every port on every render.
+  //
+  // We send the input only if it changed, as we do for props, so that the instruction always
+  // means a new input and an unchanged port sends nothing. The engine would ignore an
+  // unchanged input anyway.
   setPortInput(portHash, childHash, childOutputChannel) {
     const current = this.portInputs.get(portHash);
 

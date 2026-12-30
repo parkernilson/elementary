@@ -136,7 +136,11 @@ namespace elem {
     void Renderer<FloatType>::mount(const NodeRepr &node, InstructionBatch &batch) {
         auto const isPort = HashUtils::isPort(node.kind);
 
-        // A port's input can change without its hash changing, so check it even if the port exists
+        // A port's input can change without its hash changing, so check it even if the port exists.
+        //
+        // We send the input only if it changed, as we do for props, so that the instruction always
+        // means a new input and an unchanged port sends nothing. The runtime would ignore an
+        // unchanged input anyway.
         if (isPort) {
             const auto *current = mRuntime->findPortInput(node.hash);
 

@@ -331,7 +331,6 @@ export function port(
   props: { name: string; smoothMs?: number },
   x: ElemNode,
 ): NodeRepr_t {
-  // The name alone identifies the port, so `smoothMs` can change too
   return createNode("port", { ...props, key: props.name }, [resolve(x)]);
 }
 

@@ -353,7 +353,6 @@ namespace elem::lib {
         auto const key = props.name;
         auto obj = props.takeJsObject();
 
-        // The name alone identifies the port, so `smoothMs` can change too
         obj.insert_or_assign("key", key.value);
         return NodeRepr::createNode("port", std::move(obj), {resolve(std::move(x))});
     }
