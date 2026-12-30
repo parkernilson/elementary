@@ -489,6 +489,9 @@ namespace elem
                 );
             }
 
+            // TODO: A graph that's still fading out switches to the new input too, if it uses the
+            // same port as the new graph
+            // https://github.com/parkernilson/elementary/issues/15
             inlets.assign(1, input);
             nodeTable.at(input.source).outlets.push_back({portId, input.outletChannel});
             changed = true;
