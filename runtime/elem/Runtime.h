@@ -138,6 +138,10 @@ namespace elem
         // Connects each port to its new input, and returns whether any of them changed
         bool applyPortInputs();
 
+        // Drops the roots that have finished fading out, so that their nodes can be collected.
+        // activateRoots does this too, but a new port input doesn't change the active roots.
+        void dropFinishedRoots();
+
         BufferAllocator<FloatType> bufferAllocator;
         std::shared_ptr<GraphRenderSequence<FloatType>> rtRenderSeq;
         std::shared_ptr<GraphRenderSequence<FloatType>> buildRenderSequence();
@@ -228,6 +232,7 @@ namespace elem
                     }
 
                     if (shouldRebuild) {
+                        dropFinishedRoots();
                         rseqQueue.push(buildRenderSequence());
                     }
                     break;
@@ -491,16 +496,16 @@ namespace elem
 
         pendingPortInputs.clear();
 
-        // The new render sequence doesn't need the roots that have finished fading out. If the
-        // active roots stay the same then nothing else drops these, and they'd never be collected.
-        if (changed) {
-            for (auto it = currentRoots.begin(); it != currentRoots.end(); /* no increment */) {
-                auto const root = std::dynamic_pointer_cast<RootNode<FloatType>>(nodeTable.at(*it).node);
-                it = (root && !root->stillRunning()) ? currentRoots.erase(it) : std::next(it);
-            }
-        }
-
         return changed;
+    }
+
+    template <typename FloatType>
+    void Runtime<FloatType>::dropFinishedRoots()
+    {
+        for (auto it = currentRoots.begin(); it != currentRoots.end(); /* no increment */) {
+            auto const root = std::dynamic_pointer_cast<RootNode<FloatType>>(nodeTable.at(*it).node);
+            it = (root && !root->stillRunning()) ? currentRoots.erase(it) : std::next(it);
+        }
     }
 
     template <typename FloatType>

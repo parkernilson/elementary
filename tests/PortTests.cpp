@@ -332,6 +332,31 @@ TEST(PortTests, OldInputsAndFinishedRootsAreCollected) {
     EXPECT_EQ(host.recorded["read"], constant(1.0f));
 }
 
+TEST(PortTests, ANewInputDropsFinishedRoots) {
+    Host<> host;
+    host.render({node("sin", {}, {input(1)})});
+    host.settle();
+
+    auto const playing = port("p", input(0));
+    host.render({probe("read", playing)});
+    host.settle();
+
+    // The JS renderer doesn't activate the roots again if they're the same, so do this directly.
+    // The native renderer does as long as there's a finished root.
+    EXPECT_EQ(host.runtime->applyInstructions({
+        elem::js::Array{6.0, double(playing->hash), double(input(1)->hash), 0.0},
+        elem::js::Array(1, 5.0),
+    }), elem::ReturnCode::Ok());
+
+    host.process();
+    host.runtime->gc();
+    EXPECT_EQ(countNodes(*host.runtime, "root"), 1);
+    EXPECT_EQ(countNodes(*host.runtime, "sin"), 0);
+
+    host.process(constant(0.0f), ramp(0));
+    EXPECT_EQ(host.recorded["read"], ramp(0));
+}
+
 TEST(PortTests, CollectingBeforeTheNewSequenceRunsKeepsTheOldInput) {
     Host<> host;
     auto const graph = [](int channel) -> Graph { return {probe("read", port("p", input(channel)))}; };
