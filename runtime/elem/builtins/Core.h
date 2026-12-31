@@ -86,6 +86,10 @@ namespace elem
 
     // Passes its input through. The Runtime can replace the input while the node is in use.
     //
+    // The PortNode is treated specially by the Renderer and Runtime so that its identity is stable
+    // even when the inputs change, allowing for swappable inputs that don't reset the state of nodes
+    // that they feed into.
+    //
     // TODO: The old input stops at once when it's replaced, which can click if it's audio. We
     // could crossfade from the old input to the new one here.
     // https://github.com/parkernilson/elementary/issues/13
