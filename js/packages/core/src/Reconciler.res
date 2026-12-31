@@ -37,6 +37,7 @@ module RenderDelegate = {
   @send external createNode: (t, int, string) => () = "createNode"
   @send external deleteNode: (t, int) => () = "deleteNode"
   @send external appendChild: (t, int, int, int) => () = "appendChild"
+  @send external setPortInput: (t, int, int, int) => () = "setPortInput"
   @send external setProperty: (t, int, string, 'a) => () = "setProperty"
   @send external activateRoots: (t, array<int>) => () = "activateRoots"
   @send external commitUpdates: t => () = "commitUpdates"
@@ -44,57 +45,84 @@ module RenderDelegate = {
 
 let mount = (delegate: RenderDelegate.t, node: NodeRepr.t) => {
   let nodeMap = RenderDelegate.getNodeMap(delegate)
+  let isPort = HashUtils.isPort(node.kind)
 
   if !Map.has(nodeMap, node.hash) {
     RenderDelegate.createNode(delegate, node.hash, node.kind)
     HashUtils.updateNodeProps(delegate, node.hash, Js.Obj.empty(), node.props)
 
-    Belt.List.forEach(node.children, child => {
-      RenderDelegate.appendChild(delegate, node.hash, child.hash, child.outputChannel)
-    })
+    if !isPort {
+      Belt.List.forEach(node.children, child => {
+        RenderDelegate.appendChild(delegate, node.hash, child.hash, child.outputChannel)
+      })
+    }
 
     Map.set(nodeMap, node.hash, NodeRepr.shallowCopy(node))
   } else {
     let existing = Map.get(nodeMap, node.hash)
     HashUtils.updateNodeProps(delegate, existing.hash, existing.props, node.props)
   }
+
+  // A port's input can change without its hash changing, so always report it. The
+  // RenderDelegate only needs to send it to the engine if it changed.
+  if isPort {
+    Belt.List.forEach(node.children, child => {
+      RenderDelegate.setPortInput(delegate, node.hash, child.hash, child.outputChannel)
+    })
+  }
 }
 
-let rec visit = (
-  delegate: RenderDelegate.t,
-  visitSet: Set.t<int>,
+let haveSameInputs = (a: NodeRepr.t, b: NodeRepr.t) =>
+  Belt.List.eq(a.children, b.children, (x, y) =>
+    x.hash === y.hash && x.outputChannel === y.outputChannel
+  )
+
+// Collects the first node with each hash, in pre-order.
+//
+// Two nodes with the same hash can still have ports with different inputs below them, so we
+// visit every node object, and not only the ones that we collect.
+let rec collect = (
+  nodes: Map.t<int, NodeRepr.t>,
+  visited: Set.t<NodeRepr.t>,
   ns: list<NodeRepr.t>,
 ) => {
-  let visited = (n: NodeRepr.t) => Set.has(visitSet, n.hash)
-  let markVisited = (n: NodeRepr.t) => Set.add(visitSet, n.hash)
-
-  // As of v3, every node in the graph is hashed at the time it's created, which
-  // means that we can perform our reconciliation here in a pre-order visit fashion
-  // as long as the RenderDelegate makes sure to deliver all createNode instructions
-  // before it delivers any appendChild instructions.
-  //
-  // Pushing that requirement off to the RenderDelegate drastically simplifies this
-  // graph traversal step
   switch ns {
   | list{} => ()
-  | list{n, ...rest} if visited(n) => visit(delegate, visitSet, rest)
+  | list{n, ...rest} if Set.has(visited, n) => collect(nodes, visited, rest)
   | list{n, ...rest} => {
-      markVisited(n)
-      mount(delegate, n)
-      visit(delegate, visitSet, Belt.List.concat(n.children, rest))
+      Set.add(visited, n)
+
+      if !Map.has(nodes, n.hash) {
+        Map.set(nodes, n.hash, n)
+      } else if HashUtils.isPort(n.kind) && !haveSameInputs(Map.get(nodes, n.hash), n) {
+        Js.Exn.raiseError("Two ports have the same name but different inputs")
+      }
+
+      collect(nodes, visited, Belt.List.concat(n.children, rest))
     }
   }
 }
 
 @genType
 let renderWithDelegate = (delegate, graphs, rootFadeInMs, rootFadeOutMs) => {
-  let visitSet = Set.make()
+  let nodes = Map.make()
   let roots = Belt.List.mapWithIndex(Belt.List.fromArray(graphs), (i, g) => {
     NodeRepr.create("root", {"channel": i, "fadeInMs": rootFadeInMs, "fadeOutMs": rootFadeOutMs}, [g])
   })
 
-  visit(delegate, visitSet, roots)
-  
+  // Every node in the graph is hashed at the time it's created, which means that we can
+  // perform our reconciliation here in a pre-order fashion as long as the RenderDelegate makes
+  // sure to deliver all createNode instructions before it delivers any appendChild or
+  // setPortInput instructions.
+  //
+  // Pushing that requirement off to the RenderDelegate drastically simplifies this
+  // graph traversal step.
+  //
+  // We collect the whole graph before mounting any of it, so that an invalid graph changes
+  // nothing.
+  collect(nodes, Set.make(), roots)
+  Belt.Array.forEach(Map.valuesArray(nodes), n => mount(delegate, n))
+
   RenderDelegate.activateRoots(delegate, Belt.List.toArray(Belt.List.map(roots, r => r.hash)))
   RenderDelegate.commitUpdates(delegate)
 }

@@ -38,6 +38,10 @@ namespace elem::HashUtils {
         return n & 0x7fffffff;
     }
 
+    static bool isPort(std::string const &kind) {
+        return kind == "port";
+    }
+
     static NodeId hashNode(std::string const &kind, const js::Object &props, const std::vector<NodeId> &children) {
         NodeId r = hashString(kFnvOffsetBasis, kind);
         r = hashProps(r, props);

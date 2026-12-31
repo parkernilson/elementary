@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "Runtime.h"
@@ -15,11 +16,13 @@ namespace elem {
         static constexpr js::Number SET_PROPERTY = static_cast<js::Number>(RuntimeInstructionType::SET_PROPERTY);
         static constexpr js::Number ACTIVATE_ROOTS = static_cast<js::Number>(RuntimeInstructionType::ACTIVATE_ROOTS);
         static constexpr js::Number COMMIT_UPDATES = static_cast<js::Number>(RuntimeInstructionType::COMMIT_UPDATES);
+        static constexpr js::Number SET_PORT_INPUT = static_cast<js::Number>(RuntimeInstructionType::SET_PORT_INPUT);
     }
 
     struct InstructionBatch {
         js::Array createNode;
         js::Array appendChild;
+        js::Array setPortInput;
         js::Array setProperty;
         js::Array activateRoots;
         js::Array commitUpdates;
@@ -29,6 +32,7 @@ namespace elem {
             instructions.reserve(
                 createNode.size()
                 + appendChild.size()
+                + setPortInput.size()
                 + setProperty.size()
                 + activateRoots.size()
                 + commitUpdates.size()
@@ -37,6 +41,9 @@ namespace elem {
                 instructions.push_back(std::move(v));
             }
             for (auto &v: appendChild) {
+                instructions.push_back(std::move(v));
+            }
+            for (auto &v: setPortInput) {
                 instructions.push_back(std::move(v));
             }
             for (auto &v: setProperty) {
@@ -85,6 +92,9 @@ namespace elem {
         static js::Array makeAppendChildInstruction(NodeId parentHash, NodeId childHash,
                                                     OutputChannel childOutputChannel);
 
+        static js::Array makeSetPortInputInstruction(NodeId portHash, NodeId childHash,
+                                                     OutputChannel childOutputChannel);
+
         static js::Array makeSetPropertyInstruction(NodeId hash, std::string key, js::Value value);
 
         static js::Array makeActivateRootsInstruction(std::set<NodeId> roots);
@@ -92,6 +102,8 @@ namespace elem {
         static js::Array makeCommitUpdatesInstruction();
 
         static void updateNodeProps(NodeId hash, const js::Object& oldProps, const js::Object& newProps, InstructionBatch &batch);
+
+        static bool haveSameInputs(const NodeRepr &a, const NodeRepr &b);
 
         void mount(const NodeRepr &node, InstructionBatch &batch);
 
@@ -113,7 +125,33 @@ namespace elem {
     }
 
     template<typename FloatType>
+    bool Renderer<FloatType>::haveSameInputs(const NodeRepr &a, const NodeRepr &b) {
+        return std::equal(a.children.begin(), a.children.end(), b.children.begin(), b.children.end(),
+                          [](const auto &x, const auto &y) {
+                              return x->hash == y->hash && x->outputChannel == y->outputChannel;
+                          });
+    }
+
+    template<typename FloatType>
     void Renderer<FloatType>::mount(const NodeRepr &node, InstructionBatch &batch) {
+        auto const isPort = HashUtils::isPort(node.kind);
+
+        // A port's input can change without its hash changing, so check it even if the port exists.
+        //
+        // We send the input only if it changed, as we do for props, so that the instruction always
+        // means a new input and an unchanged port sends nothing. The runtime would ignore an
+        // unchanged input anyway.
+        if (isPort) {
+            const auto *current = mRuntime->findPortInput(node.hash);
+
+            for (const auto &child: node.children) {
+                if (current == nullptr || current->source != child->hash
+                    || current->outletChannel != static_cast<size_t>(child->outputChannel)) {
+                    batch.setPortInput.emplace_back(makeSetPortInputInstruction(node.hash, child->hash, child->outputChannel));
+                }
+            }
+        }
+
         if (const auto *existingNode = mRuntime->findNode(node.hash); existingNode != nullptr) {
             updateNodeProps(node.hash, existingNode->getProperties(), node.props, batch);
         } else {
@@ -121,8 +159,10 @@ namespace elem {
             for (const auto &[key, value]: node.props) {
                 batch.setProperty.emplace_back(makeSetPropertyInstruction(node.hash, key, value));
             }
-            for (const auto &child: node.children) {
-                batch.appendChild.emplace_back(makeAppendChildInstruction(node.hash, child->hash, child->outputChannel));
+            if (!isPort) {
+                for (const auto &child: node.children) {
+                    batch.appendChild.emplace_back(makeAppendChildInstruction(node.hash, child->hash, child->outputChannel));
+                }
             }
         }
     }
@@ -131,7 +171,10 @@ namespace elem {
     RenderResult Renderer<FloatType>::renderGraph(std::vector<std::shared_ptr<NodeRepr>> graphs, const RenderOptions options) {
         auto const t0 = std::chrono::steady_clock::now();
 
-        std::unordered_set<NodeId> visited;
+        // Two nodes with the same hash can still have ports with different inputs below them, so
+        // we visit every node object, but mount only the first one with each hash.
+        std::unordered_set<const NodeRepr *> visited;
+        std::unordered_map<NodeId, const NodeRepr *> mounted;
         InstructionBatch instructions;
 
         // Wrap the roots of the graph in root-type nodes
@@ -162,11 +205,17 @@ namespace elem {
             const auto node = stack.back();
             stack.pop_back();
 
-            if (const auto &found = visited.find(node->hash);
-                found != visited.end()) { continue; }
-            visited.insert(node->hash);
+            if (!visited.insert(node.get()).second) {
+                continue;
+            }
 
-            mount(*node, instructions);
+            if (const auto [first, isNew] = mounted.try_emplace(node->hash, node.get()); isNew) {
+                mount(*node, instructions);
+            } else if (HashUtils::isPort(node->kind) && !haveSameInputs(*first->second, *node)) {
+                RenderResult rejected;
+                rejected.result = ReturnCode::DuplicatePort();
+                return rejected;
+            }
 
             for (const auto &child: node->children) {
                 stack.push_back(child);
@@ -247,6 +296,15 @@ namespace elem {
                                                               const OutputChannel childOutputChannel) {
         return {
             JsInstructionType::APPEND_CHILD, static_cast<js::Number>(parentHash),
+            static_cast<js::Number>(childHash), static_cast<js::Number>(childOutputChannel)
+        };
+    }
+
+    template<typename FloatType>
+    js::Array Renderer<FloatType>::makeSetPortInputInstruction(const NodeId portHash, const NodeId childHash,
+                                                               const OutputChannel childOutputChannel) {
+        return {
+            JsInstructionType::SET_PORT_INPUT, static_cast<js::Number>(portHash),
             static_cast<js::Number>(childHash), static_cast<js::Number>(childOutputChannel)
         };
     }

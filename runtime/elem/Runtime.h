@@ -8,6 +8,7 @@
 #include "DefaultNodeTypes.h"
 #include "GraphNode.h"
 #include "GraphRenderSequence.h"
+#include "HashUtils.h"
 #include "LatestValue.h"
 #include "Types.h"
 #include "Value.h"
@@ -32,6 +33,7 @@ namespace elem
         SET_PROPERTY = 3,
         ACTIVATE_ROOTS = 4,
         COMMIT_UPDATES = 5,
+        SET_PORT_INPUT = 6,
     };
 
     // The Runtime is the primary interface for embedding the Elementary engine within
@@ -57,6 +59,9 @@ namespace elem
 
         GraphNode<FloatType> const* findNode(NodeId const& id);
         const std::set<NodeId>& getCurrentRoots();
+
+        // Returns the current input of a port, or nullptr if it doesn't have one
+        InletConnection const* findPortInput(NodeId const& portId);
 
         // Run the internal audio processing callback
         void process(
@@ -127,7 +132,15 @@ namespace elem
         int createNode(js::Value const& nodeId, js::Value const& type);
         int setProperty(js::Value const& nodeId, js::Value const& prop, js::Value const& v);
         int appendChild(js::Value const& parentId, js::Value const& childId, js::Value const& childOutputChannel);
+        int setPortInput(js::Value const& portId, js::Value const& childId, js::Value const& childOutputChannel);
         int activateRoots(js::Array const& v);
+
+        // Connects each port to its new input, and returns whether any of them changed
+        bool applyPortInputs();
+
+        // Drops the roots that have finished fading out, so that their nodes can be collected.
+        // activateRoots does this too, but a new port input doesn't change the active roots.
+        void dropFinishedRoots();
 
         BufferAllocator<FloatType> bufferAllocator;
         std::shared_ptr<GraphRenderSequence<FloatType>> rtRenderSeq;
@@ -146,6 +159,10 @@ namespace elem
         };
 
         std::unordered_map<NodeId, GraphEntry> nodeTable;
+
+        // The port inputs set by the current batch of instructions. These wait for the commit
+        // because, unlike the other instructions, they change nodes that may be in use.
+        std::unordered_map<NodeId, InletConnection> pendingPortInputs;
 
         std::set<NodeId> currentRoots;
         RefCountedPool<GraphRenderSequence<FloatType>> renderSeqPool;
@@ -175,6 +192,9 @@ namespace elem
     {
         bool shouldRebuild = false;
 
+        // Drop anything left from a batch that failed
+        pendingPortInputs.clear();
+
         // TODO: For correct transaction semantics here, we should createNode into a separate
         // map that only gets merged into the actual nodeMap on commitUpdaes
         for (auto& next : batch) {
@@ -199,12 +219,20 @@ namespace elem
                 case RuntimeInstructionType::APPEND_CHILD:
                     res = appendChild(ar[1], ar[2], ar[3]);
                     break;
+                case RuntimeInstructionType::SET_PORT_INPUT:
+                    res = setPortInput(ar[1], ar[2], ar[3]);
+                    break;
                 case RuntimeInstructionType::ACTIVATE_ROOTS:
                     res = activateRoots(ar[1]);
                     shouldRebuild = true;
                     break;
                 case RuntimeInstructionType::COMMIT_UPDATES:
+                    if (applyPortInputs()) {
+                        shouldRebuild = true;
+                    }
+
                     if (shouldRebuild) {
+                        dropFinishedRoots();
                         rseqQueue.push(buildRenderSequence());
                     }
                     break;
@@ -232,6 +260,17 @@ namespace elem
     template <typename FloatType>
     const std::set<NodeId>& Runtime<FloatType>::getCurrentRoots() {
         return currentRoots;
+    }
+
+    template <typename FloatType>
+    InletConnection const* Runtime<FloatType>::findPortInput(NodeId const& portId) {
+        auto const port = nodeTable.find(portId);
+
+        if (port == nodeTable.end() || !HashUtils::isPort(port->second.node->getKind()) || port->second.inlets.empty()) {
+            return nullptr;
+        }
+
+        return &port->second.inlets.front();
     }
 
     template <typename FloatType>
@@ -275,6 +314,29 @@ namespace elem
                                 }
                             ),
                             childEntry.outlets.end()
+                        );
+                    }
+                }
+
+                // Disconnect this node from any port that has it as its input. Other nodes always
+                // keep their children in use, but a port can outlive its latest input if that
+                // input never played. For example, with port `p` behind another port:
+                //
+                // 1. `p` is playing with input A.
+                // 2. We render with input B. Here `p` is now connected to B, but the audio thread
+                //    still plays the old render sequence, which holds `p` and A.
+                // 3. Before the audio thread switches, we render without `p`. The render sequence
+                //    that held B is thrown away without being played.
+                // 4. We collect B, because nothing uses it. `p` is still playing, so it stays, and
+                //    would be left connected to a node that no longer exists.
+                for (auto& outlet : entry.outlets) {
+                    if (auto parent = nodeTable.find(outlet.destination); parent != nodeTable.end()) {
+                        auto& inlets = parent->second.inlets;
+                        inlets.erase(
+                            std::remove_if(inlets.begin(), inlets.end(), [id = nodeId](auto const& inlet) {
+                                return inlet.source == id;
+                            }),
+                            inlets.end()
                         );
                     }
                 }
@@ -381,6 +443,80 @@ namespace elem
         });
 
         return ReturnCode::Ok();
+    }
+
+    template <typename FloatType>
+    int Runtime<FloatType>::setPortInput(js::Value const& a1, js::Value const& a2, js::Value const& a3)
+    {
+        if (!a1.isNumber() || !a2.isNumber() || !a3.isNumber())
+            return ReturnCode::InvalidInstructionFormat();
+
+        auto const portId = static_cast<int32_t>((js::Number) a1);
+        auto const childId = static_cast<int32_t>((js::Number) a2);
+        auto const childOutputChannel = static_cast<int32_t>((js::Number) a3);
+
+        ELEM_DBG("[Native] setPortInput " << nodeIdToHex(childId) << ":" << childOutputChannel << " of port " << nodeIdToHex(portId));
+
+        auto const port = nodeTable.find(portId);
+
+        if (port == nodeTable.end() || nodeTable.find(childId) == nodeTable.end())
+            return ReturnCode::NodeNotFound();
+
+        // The hash of any other type of node depends on its children
+        if (!HashUtils::isPort(port->second.node->getKind()))
+            return ReturnCode::InvariantViolation();
+
+        pendingPortInputs.insert_or_assign(portId, InletConnection {
+            childId,
+            static_cast<size_t>(childOutputChannel),
+        });
+
+        return ReturnCode::Ok();
+    }
+
+    template <typename FloatType>
+    bool Runtime<FloatType>::applyPortInputs()
+    {
+        bool changed = false;
+
+        for (auto const& [portId, input] : pendingPortInputs) {
+            auto& inlets = nodeTable.at(portId).inlets;
+
+            if (!inlets.empty()) {
+                auto const& current = inlets.front();
+
+                if (current.source == input.source && current.outletChannel == input.outletChannel)
+                    continue;
+
+                auto& outlets = nodeTable.at(current.source).outlets;
+                outlets.erase(
+                    std::remove_if(outlets.begin(), outlets.end(), [id = portId](auto const& outlet) {
+                        return outlet.destination == id;
+                    }),
+                    outlets.end()
+                );
+            }
+
+            // TODO: A graph that's still fading out switches to the new input too, if it uses the
+            // same port as the new graph
+            // https://github.com/parkernilson/elementary/issues/15
+            inlets.assign(1, input);
+            nodeTable.at(input.source).outlets.push_back({portId, input.outletChannel});
+            changed = true;
+        }
+
+        pendingPortInputs.clear();
+
+        return changed;
+    }
+
+    template <typename FloatType>
+    void Runtime<FloatType>::dropFinishedRoots()
+    {
+        for (auto it = currentRoots.begin(); it != currentRoots.end(); /* no increment */) {
+            auto const root = std::dynamic_pointer_cast<RootNode<FloatType>>(nodeTable.at(*it).node);
+            it = (root && !root->stillRunning()) ? currentRoots.erase(it) : std::next(it);
+        }
     }
 
     template <typename FloatType>

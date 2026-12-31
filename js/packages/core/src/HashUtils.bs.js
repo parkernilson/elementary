@@ -26,6 +26,10 @@ function hashString(seed, s) {
   return r;
 }
 
+function isPort(kind) {
+  return kind === "port";
+}
+
 function hashNode(kind, props, children) {
   var r = hashString(-2128831035, kind);
   var k = Js_dict.get(props, "key");
@@ -43,6 +47,7 @@ export {
   finalize ,
   mixNumber ,
   hashString ,
+  isPort ,
   hashNode ,
   hashMemoInputs ,
 }

@@ -1,14 +1,3 @@
-const EventTypes = {
-  CREATE_NODE: 0,
-  APPEND_CHILD: 2,
-  SET_PROPERTY: 3,
-  ACTIVATE_ROOTS: 4,
-  COMMIT_UPDATES: 5,
-  UPDATE_RESOURCE_MAP: 6,
-  RESET: 7,
-};
-
-
 // A recursive function looking for transferable objects per the Web Worker API
 // @see https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects
 //

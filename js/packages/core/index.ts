@@ -46,6 +46,7 @@ const InstructionTypes = {
   SET_PROPERTY: 3,
   ACTIVATE_ROOTS: 4,
   COMMIT_UPDATES: 5,
+  SET_PORT_INPUT: 6,
 };
 
 // A default render delegate which batches instruction sets while recording
@@ -59,11 +60,16 @@ class Delegate {
   public nodeMap: Map<number, any>;
 
   private currentActiveRoots: Set<number>;
+
+  // The input that we last sent for each port, as [childHash, childOutputChannel]
+  private portInputs: Map<number, [number, number]>;
+
   private batch: any;
 
   constructor() {
     this.nodeMap = new Map();
     this.currentActiveRoots = new Set();
+    this.portInputs = new Map();
 
     this.clear();
   }
@@ -77,6 +83,7 @@ class Delegate {
     this.batch = {
       createNode: [],
       appendChild: [],
+      setPortInput: [],
       setProperty: [],
       activateRoots: [],
       commitUpdates: [],
@@ -93,6 +100,22 @@ class Delegate {
   appendChild(parentHash, childHash, childOutputChannel) {
     this.edgesAdded++;
     this.batch.appendChild.push([InstructionTypes.APPEND_CHILD, parentHash, childHash, childOutputChannel]);
+  }
+
+  // Sets the input of a port. This is called for every port on every render.
+  //
+  // We send the input only if it changed, as we do for props, so that the instruction always
+  // means a new input and an unchanged port sends nothing. The engine would ignore an
+  // unchanged input anyway.
+  setPortInput(portHash, childHash, childOutputChannel) {
+    const current = this.portInputs.get(portHash);
+
+    if (current && current[0] === childHash && current[1] === childOutputChannel) {
+      return;
+    }
+
+    this.portInputs.set(portHash, [childHash, childOutputChannel]);
+    this.batch.setPortInput.push([InstructionTypes.SET_PORT_INPUT, portHash, childHash, childOutputChannel]);
   }
 
   setProperty(hash, key, value) {
@@ -119,10 +142,33 @@ class Delegate {
     this.batch.commitUpdates.push([InstructionTypes.COMMIT_UPDATES]);
   }
 
+  // Forgets the nodes that the engine has garbage collected.
+  //
+  // The engine can collect a port's input and keep the port, which then has no input (see
+  // `Runtime::gc`). So we also forget that we sent that input. Otherwise, rendering the same
+  // input again would look like no change, and the port would never get it back.
+  prune(nodeIds) {
+    const pruned = new Set(nodeIds);
+
+    pruned.forEach((n: number) => this.nodeMap.delete(n));
+    this.portInputs.forEach(([childHash], portHash) => {
+      if (pruned.has(portHash) || pruned.has(childHash)) {
+        this.portInputs.delete(portHash);
+      }
+    });
+  }
+
+  // After a failed update we don't know which inputs the ports have, so send them all again
+  // on the next render.
+  forgetPortInputs() {
+    this.portInputs.clear();
+  }
+
   getPackedInstructions() {
     return [
       ...this.batch.createNode,
       ...this.batch.appendChild,
+      ...this.batch.setPortInput,
       ...this.batch.setProperty,
       ...this.batch.activateRoots,
       ...this.batch.commitUpdates,
@@ -213,7 +259,14 @@ class Renderer {
     // Invoke message passing
     const instructions = this._delegate.getPackedInstructions();
 
-    return Promise.resolve(this._sendMessage(instructions)).then((result) => {
+    return Promise.resolve(this._sendMessage(instructions)).catch((e) => {
+      this._delegate.forgetPortInputs();
+      throw e;
+    }).then((result) => {
+      if (result && result.success === false) {
+        this._delegate.forgetPortInputs();
+      }
+
       // Pack render stats with the result of the message passing
       return {
         result,
@@ -226,9 +279,7 @@ class Renderer {
   }
 
   prune(nodeIds) {
-    nodeIds.forEach((n) => {
-      this._delegate.nodeMap.delete(n);
-    });
+    this._delegate.prune(nodeIds);
   }
 }
 

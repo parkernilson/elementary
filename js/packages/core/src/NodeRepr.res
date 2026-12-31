@@ -34,6 +34,9 @@ let symbol = "__ELEM_NODE__"
 let create = (kind, props: 'a, children: array<t>): t => {
   let childrenList = Belt.List.fromArray(children)
 
+  // A port keeps its hash when its input changes
+  let hashedChildren = HashUtils.isPort(kind) ? list{} : childrenList
+
   // Here we make sure that a node's hash depends of course on its type, props, and children,
   // but importantly also depends on the outputChannel that we're addressing on each of those
   // children. Without doing that, two different nodes that reference different outputs of the
@@ -45,7 +48,7 @@ let create = (kind, props: 'a, children: array<t>): t => {
     hash: HashUtils.hashNode(.
       kind,
       asDict(props),
-      Belt.List.map(childrenList, n => HashUtils.mixNumber(. n.hash, n.outputChannel)),
+      Belt.List.map(hashedChildren, n => HashUtils.mixNumber(. n.hash, n.outputChannel)),
     ),
     props: asPropsType(props),
     outputChannel: 0,

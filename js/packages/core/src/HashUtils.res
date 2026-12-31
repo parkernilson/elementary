@@ -32,6 +32,8 @@ let hashString = (. seed: int, s: string): int => {
   r.contents
 }
 
+let isPort = (kind: string): bool => kind === "port"
+
 @genType
 let hashNode = (. kind: string, props: Js.Dict.t<'a>, children: list<int>): int => {
   let r = hashString(. 0x811c9dc5, kind)

@@ -35,13 +35,17 @@ namespace elem {
         static std::shared_ptr<NodeRepr> createNode(std::string kind, js::Object props,
                                             std::vector<std::shared_ptr<NodeRepr>> children) {
             std::vector<NodeId> childHashes;
-            childHashes.reserve(children.size());
-            for (const auto &child: children) {
-                // A node's hash must depend not just on each child's hash, but also on the
-                // outputChannel being addressed on that child. Otherwise, two nodes referencing
-                // different outputs of the same multi-channel child would hash identically,
-                // even though they represent different signal paths.
-                childHashes.push_back(HashUtils::mixNumber(child->hash, child->outputChannel));
+
+            // A port keeps its hash when its input changes
+            if (!HashUtils::isPort(kind)) {
+                childHashes.reserve(children.size());
+                for (const auto &child: children) {
+                    // A node's hash must depend not just on each child's hash, but also on the
+                    // outputChannel being addressed on that child. Otherwise, two nodes referencing
+                    // different outputs of the same multi-channel child would hash identically,
+                    // even though they represent different signal paths.
+                    childHashes.push_back(HashUtils::mixNumber(child->hash, child->outputChannel));
+                }
             }
 
             return std::make_shared<NodeRepr>(

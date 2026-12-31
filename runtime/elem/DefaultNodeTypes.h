@@ -87,6 +87,7 @@ namespace elem
 
             // Core nodes
             callback("root",            GenericNodeFactory<RootNode<FloatType>>());
+            callback("port",            GenericNodeFactory<PortNode<FloatType>>());
             callback("const",           GenericNodeFactory<ConstNode<FloatType>>());
             callback("phasor",          GenericNodeFactory<PhasorNode<FloatType, false>>());
             callback("sphasor",         GenericNodeFactory<PhasorNode<FloatType, true>>());

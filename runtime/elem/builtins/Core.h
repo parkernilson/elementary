@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include "../GraphNode.h"
 #include "../LatestValue.h"
 
@@ -80,6 +82,27 @@ namespace elem
         GainFade<FloatType> fade = {GraphNode<FloatType>::getSampleRate(), 20, 20, 0.0, 1.0};
 
         std::atomic<int> channelIndex = -1;
+    };
+
+    // Passes its input through. The Runtime can replace the input while the node is in use.
+    //
+    // The PortNode is treated specially by the Renderer and Runtime so that its identity is stable
+    // even when the inputs change, allowing for swappable inputs that don't reset the state of nodes
+    // that they feed into.
+    //
+    // TODO: The old input stops at once when it's replaced, which can click if it's audio. We
+    // could crossfade from the old input to the new one here.
+    // https://github.com/parkernilson/elementary/issues/13
+    template <typename FloatType>
+    struct PortNode : public GraphNode<FloatType> {
+        using GraphNode<FloatType>::GraphNode;
+
+        void process (BlockContext<FloatType> const& ctx) override {
+            if (ctx.numInputChannels < 1)
+                return (void) std::fill_n(ctx.outputData[0], ctx.numSamples, FloatType(0));
+
+            std::copy_n(ctx.inputData[0], ctx.numSamples, ctx.outputData[0]);
+        }
     };
 
     template <typename FloatType, bool WithReset = false>

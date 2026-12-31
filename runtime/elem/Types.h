@@ -60,6 +60,7 @@ namespace elem
         static int InvariantViolation()         { return 7; }
         static int InvalidInstructionFormat()   { return 8; }
         static int RuntimeExpired()             { return 9; }
+        static int DuplicatePort()              { return 10; }
 
         static std::string describe (int c) {
             switch (c) {
@@ -83,6 +84,8 @@ namespace elem
                     return "Invalid instruction format";
                 case 9:
                     return "Runtime expired";
+                case 10:
+                    return "Two ports have the same name but different inputs";
                 default:
                     return "Return code not recognized";
             }

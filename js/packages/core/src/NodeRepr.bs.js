@@ -8,9 +8,10 @@ var symbol = "__ELEM_NODE__";
 
 function create(kind, props, children) {
   var childrenList = Belt_List.fromArray(children);
+  var hashedChildren = HashUtils.isPort(kind) ? /* [] */0 : childrenList;
   return {
           symbol: symbol,
-          hash: HashUtils.hashNode(kind, props, Belt_List.map(childrenList, (function (n) {
+          hash: HashUtils.hashNode(kind, props, Belt_List.map(hashedChildren, (function (n) {
                       return HashUtils.mixNumber(n.hash, n.outputChannel);
                     }))),
           kind: kind,
