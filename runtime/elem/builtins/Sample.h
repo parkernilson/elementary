@@ -168,7 +168,7 @@ namespace elem
         void noteOn(size_t const startOffset)
         {
             targetGain = FloatType(1);
-            pos = FloatType(startOffset);
+            pos = (double) startOffset;
         }
 
         void noteOff()
