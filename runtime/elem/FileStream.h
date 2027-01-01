@@ -48,7 +48,7 @@ namespace elem
         // so that playback can begin in either direction before anything else is read
         size_t startFrames = 32768;
 
-        // How much each node keeps around its playheads
+        // How much each node keeps around its playheads, or less if the rest of the file is shorter
         size_t windowFrames = 131072;
     };
 
@@ -206,7 +206,8 @@ namespace elem
             : file(std::move(f))
             , source(file->source)
             , fileStart(file->start)
-            , slots(std::max(minSlots, (file->options.windowFrames + blockFrames - 1) / blockFrames))
+            , slots(std::min(numBlocksAfterStart(), numWindowBlocks()))
+            , fitsInSlots(slots.size() == numBlocksAfterStart())
             , samples(slots.size() * blockFrames * source->numChannels)
         {
             plan.resize(slots.size());
@@ -397,6 +398,16 @@ namespace elem
             bool done = true;
         };
 
+        // The start of the file always stays in memory, so these are all that could be read
+        size_t numBlocksAfterStart() const {
+            auto const numBlocks = (source->numFrames + blockFrames - 1) / blockFrames;
+            return numBlocks - std::min(numBlocks, fileStart->endBlock);
+        }
+
+        size_t numWindowBlocks() const {
+            return std::max(minSlots, (file->options.windowFrames + blockFrames - 1) / blockFrames);
+        }
+
         // Lists the blocks that are needed next, most urgent first
         size_t makePlan(Playhead const* playheads, size_t numPlayheads) {
             std::array<Path, maxPlayheads> paths;
@@ -404,11 +415,13 @@ namespace elem
             for (size_t i = 0; i < numPlayheads; ++i)
                 paths[i] = Path(playheads[i], source->numFrames);
 
-            auto const maxPlanned = slots.size() - blocksBehind;
+            // If everything fits, nothing has to make room for the blocks behind
+            auto const maxPlanned = fitsInSlots ? slots.size() : slots.size() - blocksBehind;
+            auto const maxSteps = 2 * (slots.size() + fileStart->endBlock);
             size_t planned = 0;
 
             // A loop never ends, so also limit the steps
-            for (size_t step = 0; step < 2 * slots.size() && planned < maxPlanned; ++step) {
+            for (size_t step = 0; step < maxSteps && planned < maxPlanned; ++step) {
                 Path* next = nullptr;
 
                 for (auto& path : paths) {
@@ -525,6 +538,9 @@ namespace elem
         std::shared_ptr<detail::PinnedRegion> previousStartRegion;
 
         std::vector<Slot> slots;
+
+        // Whether there's a slot for every block after the start of the file
+        bool const fitsInSlots;
         std::vector<float> samples;
         std::vector<PlannedBlock> plan;
 
