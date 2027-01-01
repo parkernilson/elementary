@@ -31,6 +31,10 @@ namespace elem
                     return std::make_shared<AudioBufferResource>(1, GraphNode<FloatType>::getBlockSize());
                 });
 
+                // The name can belong to a file that plays from disk, which has no buffer to use
+                if (ref->isStreamed())
+                    return ReturnCode::InvalidPropertyValue();
+
                 bufferQueue.push(std::move(ref));
             }
 
@@ -80,6 +84,10 @@ namespace elem
                 auto ref = resources.getTapResource((js::String) val, [=]() {
                     return std::make_shared<AudioBufferResource>(1, GraphNode<FloatType>::getBlockSize());
                 });
+
+                // The name can belong to a file that plays from disk, which has no buffer to use
+                if (ref->isStreamed())
+                    return ReturnCode::InvalidPropertyValue();
 
                 tapBufferQueue.push(std::move(ref));
             }

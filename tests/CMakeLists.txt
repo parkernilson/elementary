@@ -5,6 +5,7 @@ set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 add_subdirectory(third-party/googletest EXCLUDE_FROM_ALL)
 
 add_executable(native-renderer-tests
+    FileStreamTests.cpp
     LongFileTests.cpp
     NativeRendererTests.cpp
     PausedRuntimeTests.cpp

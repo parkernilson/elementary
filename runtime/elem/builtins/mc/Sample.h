@@ -34,6 +34,11 @@ namespace elem
                     return ReturnCode::InvalidPropertyValue();
 
                 auto ref = resources.get((js::String) val);
+
+                // This needs all of the samples in memory
+                if (ref->isStreamed())
+                    return ReturnCode::InvalidPropertyValue();
+
                 bufferQueue.push(std::move(ref));
             }
 

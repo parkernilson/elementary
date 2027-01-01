@@ -9,6 +9,8 @@
 namespace elem
 {
 
+    class FileStream;
+
     //==============================================================================
     // Base class for shared resources which are made available to GraphNode
     // instances during property setting.
@@ -21,6 +23,11 @@ namespace elem
 
       virtual size_t numChannels() = 0;
       virtual size_t numSamples() = 0;
+
+      // Whether this plays from disk. If so, it has no channel data, and a node has to open a
+      // stream to read it. Opening one allocates, so don't do it on the audio thread.
+      virtual bool isStreamed() const { return false; }
+      virtual std::shared_ptr<FileStream> openStream() { return nullptr; }
     };
 
     //==============================================================================

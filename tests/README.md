@@ -2,6 +2,7 @@
 
 Tests for the native `Renderer` layer under `runtime/elem/`, using GoogleTest.
 
+- `FileStreamTests.cpp` checks how files are read from disk in parts, without any nodes.
 - `LongFileTests.cpp` checks that playback stays exact far into a long file.
 - `NativeRendererTests.cpp` checks the graphs the renderer builds.
 - `PausedRuntimeTests.cpp` checks that nodes use the newest update after many arrive with no audio processing in between, and tests `LatestValue`.
