@@ -56,20 +56,6 @@ namespace elem {
                 std::move(children)
             );
         }
-
-        static std::vector<std::shared_ptr<NodeRepr>> unpack(const std::shared_ptr<NodeRepr>& node, const int numChannels) {
-            std::vector<std::shared_ptr<NodeRepr>> siblings;
-            siblings.reserve(numChannels);
-
-            node->outputChannel = 0;
-            for (int i = 1; i < numChannels; i++) {
-                auto sibling = std::make_shared<NodeRepr>(*node);
-                sibling->outputChannel = i;
-                siblings.push_back(sibling);
-            }
-
-            return siblings;
-        }
     };
 }
 
