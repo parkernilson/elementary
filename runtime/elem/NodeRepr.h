@@ -56,20 +56,6 @@ namespace elem {
                 std::move(children)
             );
         }
-
-        // Returns a copy of the node for each of its output channels
-        static std::vector<std::shared_ptr<NodeRepr>> unpack(const std::shared_ptr<NodeRepr>& node, const int numChannels) {
-            std::vector<std::shared_ptr<NodeRepr>> result;
-            result.reserve(numChannels);
-
-            for (int i = 0; i < numChannels; i++) {
-                auto copy = std::make_shared<NodeRepr>(*node);
-                copy->outputChannel = i;
-                result.push_back(std::move(copy));
-            }
-
-            return result;
-        }
     };
 }
 

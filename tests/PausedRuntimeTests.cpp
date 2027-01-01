@@ -14,6 +14,7 @@
 #include "elem/NodeRepr.h"
 #include "elem/Renderer.h"
 #include "elem/Runtime.h"
+#include "elem/lib/NodeUtils.h"
 
 // A host can keep rendering graphs while its audio engine is paused, so any number of updates
 // can arrive before the next call to Runtime::process(). Only the newest of each matters.
@@ -79,7 +80,7 @@ namespace {
     }
 
     Graph stereo(std::string kind, elem::js::Object props, Graph children) {
-        return elem::NodeRepr::unpack(node(std::move(kind), std::move(props), std::move(children)), numChannels);
+        return elem::lib::unpack(node(std::move(kind), std::move(props), std::move(children)), numChannels);
     }
 
     struct Scenario {

@@ -46,6 +46,15 @@ namespace elem::lib {
      * Utility function for addressing multiple output channels from a given graph node.
      */
     static std::vector<NodeReprSPtr> unpack(const NodeReprSPtr& node, const int numChannels) {
-        return NodeRepr::unpack(node, numChannels);
+        std::vector<NodeReprSPtr> result;
+        result.reserve(numChannels);
+
+        for (int i = 0; i < numChannels; i++) {
+            auto copy = std::make_shared<NodeRepr>(*node);
+            copy->outputChannel = i;
+            result.push_back(std::move(copy));
+        }
+
+        return result;
     }
 }

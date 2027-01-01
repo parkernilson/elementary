@@ -35,22 +35,17 @@
 //   composed graph construction (adsr, lowpass, seq, blepsaw, blepsquare, train) end-to-end,
 //   just via the normal renderGraph + verifyGraphSnapshot pattern used throughout this file.
 
-// Both versions of unpack should give every channel, starting with the first
 TEST(UnpackTests, ReturnsEveryChannelOfTheNode) {
-    using Unpack = std::vector<std::shared_ptr<elem::NodeRepr>> (*)(std::shared_ptr<elem::NodeRepr> const&, int);
+    for (int const numChannels : {0, 1, 2, 5}) {
+        auto const node = elem::NodeRepr::createNode("mc.table", {{"path", "test/path.wav"}}, {elem::lib::phasor(1.0)});
+        auto const channels = elem::lib::unpack(node, numChannels);
 
-    for (Unpack const unpack : {Unpack(&elem::NodeRepr::unpack), Unpack(&elem::lib::unpack)}) {
-        for (int const numChannels : {0, 1, 2, 5}) {
-            auto const node = elem::NodeRepr::createNode("mc.table", {{"path", "test/path.wav"}}, {elem::lib::phasor(1.0)});
-            auto const channels = unpack(node, numChannels);
+        ASSERT_EQ(channels.size(), static_cast<size_t>(numChannels));
 
-            ASSERT_EQ(channels.size(), static_cast<size_t>(numChannels));
-
-            for (int i = 0; i < numChannels; ++i) {
-                EXPECT_EQ(channels[i]->outputChannel, i);
-                EXPECT_EQ(channels[i]->hash, node->hash);
-                EXPECT_EQ(channels[i]->children, node->children);
-            }
+        for (int i = 0; i < numChannels; ++i) {
+            EXPECT_EQ(channels[i]->outputChannel, i);
+            EXPECT_EQ(channels[i]->hash, node->hash);
+            EXPECT_EQ(channels[i]->children, node->children);
         }
     }
 }
