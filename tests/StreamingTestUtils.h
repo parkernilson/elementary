@@ -16,6 +16,7 @@
 namespace elem::test {
     // Counts allocations and frees on the current thread. Defined in FileStreamTests.cpp.
     extern thread_local size_t numAllocations;
+    extern thread_local size_t numBytesAllocated;
 
     // A generated file, so that an hour of audio takes no memory or disk space
     struct TestFile {
