@@ -185,8 +185,12 @@ namespace elem
             auto* sourceData = bufferView.data();
             size_t const sourceLength = bufferView.size();
 
-            if (pos >= (double) (sourceLength - stopOffset)) {
-                if (!wantsLoop) {
+            // The offset can be longer than the file
+            size_t const end = sourceLength - std::min(sourceLength, stopOffset);
+
+            if (pos >= (double) end) {
+                // There's nothing to loop if the start isn't before the end
+                if (!wantsLoop || startOffset >= end) {
                     return FloatType(0);
                 }
 
