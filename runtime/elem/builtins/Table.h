@@ -28,7 +28,9 @@ namespace elem
 
                 auto ref = resources.get((js::String) val);
 
-                // This needs all of the samples in memory
+                // Tables only play from memory, on purpose. The input can jump anywhere in the file on
+                // every sample, so there's no playhead to read ahead of. It's also a 32-bit float
+                // from 0 to 1, which is too imprecise to reach every frame of a long file.
                 if (ref->isStreamed())
                     return ReturnCode::InvalidPropertyValue();
 

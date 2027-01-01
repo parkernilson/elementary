@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "LatestValue.h"
@@ -122,6 +123,8 @@ namespace elem
         // Loads regions in the background
         struct RegionLoader {
             virtual ~RegionLoader() = default;
+
+            // Does nothing if it already has the region
             virtual void add(std::shared_ptr<PinnedRegion> region) = 0;
         };
 
@@ -138,6 +141,7 @@ namespace elem
             }
 
             // Returns the region for playing from an offset. It may still have to load.
+            // Not for the audio thread. Runtimes that share the file can call this at the same time.
             std::shared_ptr<PinnedRegion> getRegion(size_t startOffset) {
                 if (startOffset >= source->numFrames)
                     return start;
@@ -147,14 +151,19 @@ namespace elem
                 if (region->endBlock <= start->endBlock)
                     return start;
 
+                std::lock_guard<std::mutex> lock(mutex);
+
                 for (auto it = regions.begin(); it != regions.end(); /* no increment */)
                     it = it->second.expired() ? regions.erase(it) : std::next(it);
 
                 auto const range = std::make_pair(region->firstBlock, region->endBlock);
 
                 if (auto it = regions.find(range); it != regions.end()) {
-                    if (auto existing = it->second.lock())
+                    if (auto existing = it->second.lock()) {
+                        // The loader may have just dropped it, if nothing else was using it
+                        loader->add(existing);
                         return existing;
+                    }
                 }
 
                 region->allocate();
@@ -169,6 +178,9 @@ namespace elem
 
         private:
             std::shared_ptr<RegionLoader> const loader;
+
+            // Guards `regions`
+            std::mutex mutex;
             std::map<std::pair<size_t, size_t>, std::weak_ptr<PinnedRegion>> regions;
         };
     }

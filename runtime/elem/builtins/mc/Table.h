@@ -23,7 +23,7 @@ namespace elem
 
                 auto ref = resources.get((js::String) val);
 
-                // This needs all of the samples in memory
+                // Tables only play from memory, on purpose. See TableNode.
                 if (ref->isStreamed())
                     return ReturnCode::InvalidPropertyValue();
 

@@ -445,6 +445,39 @@ TEST(FileStreamTests, WorksWithABackgroundThread) {
     EXPECT_FALSE(f.controls->overlapped);
 }
 
+// Mostly useful with ThreadSanitizer
+TEST(FileStreamTests, StreamsCanChangeStartOffsetsOnDifferentThreads) {
+    Fixture f(hour, FileStreamer::Mode::Background);
+    std::vector<std::shared_ptr<elem::FileStream>> streams(4);
+    std::vector<std::thread> threads;
+
+    for (size_t t = 0; t < streams.size(); ++t) {
+        threads.emplace_back([&, t] {
+            streams[t] = f.file->openStream();
+
+            // Only a few offsets, so that the streams often share, drop and reuse them
+            for (size_t i = 0; i < 3000; ++i)
+                streams[t]->setStartOffset((1 + (i * (t + 1)) % 5) * 1000000);
+
+            streams[t]->setStartOffset((1 + t) * 1000000);
+        });
+    }
+
+    for (auto& thread : threads)
+        thread.join();
+
+    f.streamer->service();
+
+    for (size_t t = 0; t < streams.size(); ++t) {
+        f.stream = streams[t];
+        auto head = headAt((1.0 + t) * 1000000, 1, hour);
+        EXPECT_EQ(f.play(head), 0u) << "Stream " << t;
+    }
+
+    EXPECT_EQ(f.numWrong, 0u);
+    EXPECT_FALSE(f.controls->overlapped);
+}
+
 TEST(FileStreamTests, NodesThatNeedAllSamplesRejectStreamedFiles) {
     FileStreamer streamer(FileStreamer::Mode::Manual);
     elem::Runtime<float> runtime(44100.0, 512);

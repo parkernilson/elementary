@@ -148,7 +148,8 @@ namespace elem
 
                 auto ref = resources.get((js::String) val);
 
-                // This needs all of the samples in memory
+                // This only plays from memory. See SampleSeqNode.
+                // TODO: Decide whether to stream large files: https://github.com/parkernilson/elementary/issues/24
                 if (ref->isStreamed())
                     return ReturnCode::InvalidPropertyValue();
 
