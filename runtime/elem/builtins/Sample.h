@@ -5,6 +5,7 @@
 #include "../Types.h"
 
 #include "./helpers/Change.h"
+#include "./helpers/StreamHelpers.h"
 
 
 namespace elem
@@ -18,6 +19,10 @@ namespace elem
     // The sample file is loaded from disk or from virtual memory with a path set by the `path` property.
     // The sample is then triggered on the rising edge of an incoming pulse train, so
     // this node expects a single child node delivering that train.
+    //
+    // Files can also play from disk, if they were added as a StreamedFileResource. That sounds the
+    // same, unless the disk can't keep up. Then this plays silence while its position moves on, and
+    // raises a "streamLate" event.
     template <typename FloatType, typename ReaderType = VariablePitchLerpReader<float>>
     struct SampleNode : public GraphNode<FloatType> {
         using GraphNode<FloatType>::GraphNode;
@@ -33,11 +38,19 @@ namespace elem
 
                 auto ref = resources.get((js::String) val);
 
-                // This needs all of the samples in memory
-                if (ref->isStreamed())
-                    return ReturnCode::InvalidPropertyValue();
+                std::shared_ptr<FileStream> stream;
 
-                bufferQueue.push(std::move(ref));
+                if (ref->isStreamed()) {
+                    stream = ref->openStream();
+
+                    if (stream == nullptr)
+                        return ReturnCode::InvalidPropertyValue();
+
+                    stream->setStartOffset(startOffset.load());
+                }
+
+                newestStream = stream;
+                sourceQueue.push({std::move(ref), std::move(stream)});
             }
 
             if (key == "mode") {
@@ -55,26 +68,27 @@ namespace elem
                 if (!val.isNumber())
                     return ReturnCode::InvalidPropertyType();
 
-                auto const v = (js::Number) val;
-                auto const vi = static_cast<int>(v);
+                size_t offset = 0;
 
-                if (vi < 0)
+                if (!parseFrameOffset((js::Number) val, offset))
                     return ReturnCode::InvalidPropertyValue();
 
-                startOffset.store(static_cast<size_t>(vi));
+                startOffset.store(offset);
+
+                if (auto stream = newestStream.lock())
+                    stream->setStartOffset(offset);
             }
 
             if (key == "stopOffset") {
                 if (!val.isNumber())
                     return ReturnCode::InvalidPropertyType();
 
-                auto const v = (js::Number) val;
-                auto const vi = static_cast<int>(v);
+                size_t offset = 0;
 
-                if (vi < 0)
+                if (!parseFrameOffset((js::Number) val, offset))
                     return ReturnCode::InvalidPropertyValue();
 
-                stopOffset.store(static_cast<size_t>(vi));
+                stopOffset.store(offset);
             }
 
             return GraphNode<FloatType>::setProperty(key, val);
@@ -83,6 +97,10 @@ namespace elem
         void reset() override {
             readers[0].noteOff();
             readers[1].noteOff();
+        }
+
+        void processEvents(std::function<void(std::string const&, js::Value)>& eventHandler) override {
+            streamReport.raiseEvents(*this, eventHandler);
         }
 
         void process (BlockContext<FloatType> const& ctx) override {
@@ -96,15 +114,15 @@ namespace elem
             // First order of business: grab the most recent sample buffer to use if
             // there's anything in the queue. This behavior means that changing the buffer
             // while playing the sample will cause a discontinuity.
-            while (bufferQueue.size() > 0) {
-                bufferQueue.pop(activeBuffer);
+            while (sourceQueue.size() > 0) {
+                sourceQueue.pop(activeSource);
 
-                readers[0] = ReaderType(sampleRate, activeBuffer);
-                readers[1] = ReaderType(sampleRate, activeBuffer);
+                readers[0] = ReaderType(sampleRate, activeSource);
+                readers[1] = ReaderType(sampleRate, activeSource);
             }
 
             // If we don't have an input trigger or an active buffer, we can just return here
-            if (numChannels < 1 || activeBuffer == nullptr)
+            if (numChannels < 1 || activeSource.resource == nullptr)
                 return (void) std::fill_n(outputData, numSamples, FloatType(0));
 
             // Now we expect the first input channel to carry a pulse train, and we
@@ -118,6 +136,36 @@ namespace elem
             // Optionally accept a second input signal specifying the playback rate
             auto const hasPlaybackRateSignal = numChannels >= 2;
 
+            // Ask for what's needed next, based on where the readers are and the average rate
+            auto const updateStream = [&]() {
+                auto rateSum = hasPlaybackRateSignal ? 0.0 : (double) numSamples;
+
+                for (size_t i = 0; hasPlaybackRateSignal && i < numSamples; ++i)
+                    rateSum += (double) inputData[1][i];
+
+                auto const averageRate = rateSum / (double) std::max<size_t>(1, numSamples);
+
+                if (averageRate != 0)
+                    forwards = averageRate > 0;
+
+                std::array<Playhead, 2> playheads;
+                size_t numPlayheads = 0;
+
+                for (auto const& reader : readers) {
+                    if (reader.isActive())
+                        playheads[numPlayheads++] = reader.getPlayhead(ostart, ostop, averageRate, forwards, wantsLoop);
+                }
+
+                activeSource.stream->update(playheads.data(), numPlayheads);
+            };
+
+            if (activeSource.stream != nullptr)
+                updateStream();
+
+            bool wasTriggered = false;
+            size_t numLate = 0;
+            size_t numFailed = 0;
+
             for (size_t i = 0; i < numSamples; ++i) {
                 auto cv = change(inputData[0][i]);
                 auto const rate = hasPlaybackRateSignal ? inputData[1][i] : FloatType(1);
@@ -126,6 +174,7 @@ namespace elem
                 if (cv > FloatType(0.5)) {
                     readers[currentReader & 1].noteOff();
                     readers[++currentReader & 1].noteOn(ostart);
+                    wasTriggered = true;
                 }
 
                 // If we're in trigger mode then we can ignore falling edges
@@ -135,11 +184,30 @@ namespace elem
 
                 // Process both readers for the current sample
                 outputData[i] = readers[0].tick(ostart, ostop, rate, wantsLoop) + readers[1].tick(ostart, ostop, rate, wantsLoop);
+
+                if (activeSource.stream != nullptr) {
+                    numFailed += readers[0].failed || readers[1].failed;
+                    numLate += readers[0].late || readers[1].late;
+                }
+            }
+
+            if (activeSource.stream != nullptr) {
+                // Don't wait for the next block to ask for what a new note needs
+                if (wasTriggered)
+                    updateStream();
+
+                streamReport.add(numLate, numFailed);
             }
         }
 
-        LatestValue<SharedResourcePtr> bufferQueue;
-        SharedResourcePtr activeBuffer;
+        LatestValue<SampleSource> sourceQueue;
+        SampleSource activeSource;
+
+        // Only for setProperty
+        std::weak_ptr<FileStream> newestStream;
+
+        StreamReport streamReport;
+        bool forwards = true;
 
         Change<FloatType> change;
         std::array<ReaderType, 2> readers;
@@ -164,16 +232,19 @@ namespace elem
     {
         VariablePitchLerpReader() = default;
 
-        VariablePitchLerpReader(FloatType _sampleRate, SharedResourcePtr _sourceBuffer)
-            : sourceBuffer(_sourceBuffer), sampleRate(_sampleRate), gainSmoothAlpha(1.0 - std::exp(-1.0 / (0.01 * _sampleRate))) {}
-
-        VariablePitchLerpReader(VariablePitchLerpReader& other)
-            : sourceBuffer(other.sourceBuffer), sampleRate(other.sampleRate), gainSmoothAlpha(1.0 - std::exp(-1.0 / (0.01 * other.sampleRate))) {}
+        VariablePitchLerpReader(FloatType _sampleRate, SampleSource const& source)
+            : sourceBuffer(source.resource)
+            , stream(source.stream.get())
+            , gapFade(_sampleRate)
+            , sampleRate(_sampleRate)
+            , gainSmoothAlpha(1.0 - std::exp(-1.0 / (0.01 * _sampleRate)))
+        {}
 
         void noteOn(size_t const startOffset)
         {
             targetGain = FloatType(1);
             pos = (double) startOffset;
+            gapFade.restart();
         }
 
         void noteOff()
@@ -181,17 +252,49 @@ namespace elem
             targetGain = FloatType(0);
         }
 
+        bool isActive() const
+        {
+            return pos >= 0.0 && (gain != FloatType(0) || targetGain != FloatType(0));
+        }
+
+        Playhead getPlayhead(size_t startOffset, size_t stopOffset, double rate, bool forwards, bool wantsLoop) const
+        {
+            Playhead head;
+            head.position = pos;
+            head.rate = rate;
+            head.forwards = forwards;
+            head.begin = startOffset;
+            head.end = getEnd(stream->numFrames(), stopOffset);
+            head.loops = wantsLoop;
+
+            // After a note off, the gain takes 16 time constants of 10ms to reach 0
+            if (targetGain == FloatType(0))
+                head.framesNeeded = 0.17 * sampleRate * std::max(1.0, std::abs(rate));
+
+            return head;
+        }
+
+        static size_t getEnd(size_t sourceLength, size_t stopOffset)
+        {
+            return sourceLength - std::min(sourceLength, stopOffset);
+        }
+
         FloatType tick (size_t const startOffset, size_t const stopOffset, FloatType const stepSize, bool const wantsLoop)
         {
-            if (sourceBuffer == nullptr || pos < 0.0 || (gain == FloatType(0) && targetGain == FloatType(0)))
+            late = false;
+            failed = false;
+
+            if (sourceBuffer == nullptr || !isActive())
                 return FloatType(0);
 
-            auto bufferView = sourceBuffer->getChannelData(0);
-            auto* sourceData = bufferView.data();
-            size_t const sourceLength = bufferView.size();
+            auto const bufferView = stream == nullptr ? sourceBuffer->getChannelData(0) : BufferView<float>(nullptr, 0);
+            size_t const sourceLength = stream == nullptr ? bufferView.size() : stream->numFrames();
+            size_t const end = getEnd(sourceLength, stopOffset);
 
-            if (pos >= (double) (sourceLength - stopOffset)) {
-                if (!wantsLoop) {
+            if (pos >= (double) end) {
+                // There's nothing to loop if the start isn't before the end
+                if (!wantsLoop || startOffset >= end) {
+                    gapFade.reset();
                     return FloatType(0);
                 }
 
@@ -199,22 +302,30 @@ namespace elem
             }
 
             // Linear interpolation on the buffer read
-            auto readLeft = static_cast<size_t>(pos);
-            auto readRight = readLeft + 1;
+            auto const readLeft = static_cast<size_t>(pos);
+            auto const readRight = readLeft + 1 < sourceLength ? readLeft + 1 : 0;
             auto const frac = FloatType(pos - (double) readLeft);
 
-            if (readLeft >= sourceLength)
-                readLeft -= sourceLength;
+            FloatType value = 0;
 
-            if (readRight >= sourceLength)
-                readRight -= sourceLength;
+            if (stream == nullptr) {
+                auto const left = bufferView.data()[readLeft];
+                auto const right = bufferView.data()[readRight];
+                value = left + frac * (right - left);
+            } else {
+                auto const* left = stream->find(readLeft);
+                auto const* right = stream->find(readRight);
+                auto const hasData = left != nullptr && right != nullptr;
 
-            auto const left = sourceData[readLeft];
-            auto const right = sourceData[readRight];
+                if (!hasData) {
+                    failed = stream->failedToRead(left == nullptr ? readLeft : readRight);
+                    late = !failed;
+                }
 
-            // Now we can read the next sample out of the buffer with linear
-            // interpolation for sub-sample reads.
-            auto const out = gain * (left + frac * (right - left));
+                value = gapFade(hasData, hasData ? *left + frac * (*right - *left) : FloatType(0));
+            }
+
+            auto const out = gain * value;
             auto const gainSettled = std::abs(targetGain - gain) <= std::numeric_limits<FloatType>::epsilon();
 
             // Update our state
@@ -227,6 +338,14 @@ namespace elem
         }
 
         SharedResourcePtr sourceBuffer;
+
+        // If this is set, it's used in place of the buffer's data. The node keeps it alive.
+        FileStream* stream = nullptr;
+        GapFade<FloatType> gapFade;
+
+        // Whether the last tick was missing data, because it was late or couldn't be read
+        bool late = false;
+        bool failed = false;
 
         FloatType sampleRate = 0;
         FloatType gainSmoothAlpha = 0;

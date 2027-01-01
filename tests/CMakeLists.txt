@@ -10,6 +10,7 @@ add_executable(native-renderer-tests
     NativeRendererTests.cpp
     PausedRuntimeTests.cpp
     PortTests.cpp
+    StreamedPlaybackTests.cpp
 )
 
 target_compile_features(native-renderer-tests PRIVATE cxx_std_17)

@@ -289,9 +289,12 @@ TEST(FileStreamTests, StartOffsetIsReadyForATrigger) {
     f.stream->setStartOffset(5000000);
     f.streamer->service();
 
-    auto head = headAt(5000000, 1, hour);
-    for (int i = 0; i < 64; ++i)
-        EXPECT_EQ(f.play(head), 0u);
+    // No more calls to `service`
+    for (double const rate : {1, -1}) {
+        auto head = headAt(5000000, rate, hour);
+        for (int i = 0; i < 64; ++i)
+            EXPECT_EQ(f.play(head), 0u);
+    }
 
     EXPECT_EQ(f.numWrong, 0u);
     EXPECT_EQ(f.numAudioAllocations, 0u);
@@ -305,7 +308,7 @@ TEST(FileStreamTests, StartOffsetsThatWereReplacedAreNotRead) {
         f.stream->setStartOffset(i * 100000);
 
     f.streamer->service();
-    EXPECT_EQ(f.controls->positions, (std::vector<size_t>{10000000 / blockFrames * blockFrames}));
+    EXPECT_EQ(f.controls->positions, (std::vector<size_t>{(10000000 - 32768) / blockFrames * blockFrames}));
 }
 
 TEST(FileStreamTests, StreamsShareStartOffsets) {
@@ -401,7 +404,7 @@ TEST(FileStreamTests, NodesThatNeedAllSamplesRejectStreamedFiles) {
         streamer, std::make_unique<TestReader>(TestFile{1000}, std::make_shared<ReaderControls>())));
 
     int id = 1;
-    for (std::string const kind : {"sample", "mc.sample", "table", "mc.table", "sampleseq", "sampleseq2", "mc.sampleseq", "mc.sampleseq2", "tapIn", "tapOut"}) {
+    for (std::string const kind : {"mc.sample", "table", "mc.table", "sampleseq", "sampleseq2", "mc.sampleseq", "mc.sampleseq2", "tapIn", "tapOut"}) {
         SCOPED_TRACE(kind);
         auto const key = kind.rfind("tap", 0) == 0 ? "name" : "path";
 

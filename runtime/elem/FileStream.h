@@ -44,8 +44,8 @@ namespace elem
     };
 
     struct StreamingOptions {
-        // How much to keep at the start of the file, and at each start offset in use, so that
-        // playback can begin before anything else is read
+        // How much to keep at the start of the file, and on each side of the start offsets in use,
+        // so that playback can begin in either direction before anything else is read
         size_t startFrames = 32768;
 
         // How much each node keeps around its playheads
@@ -88,10 +88,11 @@ namespace elem
 
         // A part of a file that stays in memory for as long as something uses it
         struct PinnedRegion {
-            PinnedRegion(std::shared_ptr<FileSource> s, size_t startFrame, size_t minFrames)
-                : source(std::move(s)), firstBlock(startFrame / streamBlockFrames)
+            // Holds at least `numFrames` on each side of `frame`
+            PinnedRegion(std::shared_ptr<FileSource> s, size_t frame, size_t numFrames)
+                : source(std::move(s)), firstBlock((frame - std::min(frame, numFrames)) / streamBlockFrames)
             {
-                auto const end = std::min(source->numFrames, startFrame + minFrames);
+                auto const end = std::min(source->numFrames, frame + numFrames);
                 auto const begin = firstBlock * streamBlockFrames;
                 endBlock = end > begin ? (end + streamBlockFrames - 1) / streamBlockFrames : firstBlock;
                 stride = (endBlock - firstBlock) * streamBlockFrames;
@@ -217,7 +218,7 @@ namespace elem
         size_t numChannels() const { return source->numChannels; }
         size_t numFrames() const { return source->numFrames; }
 
-        // Loads the part after `startOffset` in the background, and keeps it until the next call.
+        // Loads the part around `startOffset` in the background, and keeps it until the next call.
         // Not for the audio thread.
         void setStartOffset(size_t startOffset) {
             newStartRegion.push(file->getRegion(startOffset));
