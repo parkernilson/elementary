@@ -9,9 +9,11 @@
 #include "elem/Runtime.h"
 
 thread_local size_t elem::test::numAllocations = 0;
+thread_local size_t elem::test::numBytesAllocated = 0;
 
 void* operator new(size_t size) {
     ++elem::test::numAllocations;
+    elem::test::numBytesAllocated += size;
 
     if (auto* result = std::malloc(size == 0 ? 1 : size))
         return result;
@@ -332,6 +334,52 @@ TEST(FileStreamTests, ShortAndEmptyFilesWork) {
             f.streamer->service();
         }
 
+        EXPECT_EQ(f.numWrong, 0u);
+    }
+}
+
+TEST(FileStreamTests, StreamsDoNotUseMoreMemoryThanTheFileNeeds) {
+    auto const bytesForStream = [](size_t numFrames) {
+        Fixture f(numFrames);
+        auto const before = elem::test::numBytesAllocated;
+        auto const stream = f.file->openStream();
+        return elem::test::numBytesAllocated - before;
+    };
+
+    constexpr size_t blockBytes = 2 * sizeof(float) * blockFrames;
+    constexpr size_t overhead = 4096;
+
+    // The first four blocks are shared by all streams of a file
+    EXPECT_LT(bytesForStream(1000), overhead);
+    EXPECT_LT(bytesForStream(4 * blockFrames), overhead);
+    EXPECT_LT(bytesForStream(4 * blockFrames + 1), blockBytes + overhead);
+    EXPECT_LT(bytesForStream(10 * blockFrames), 6 * blockBytes + overhead);
+    EXPECT_LT(bytesForStream(hour), 16 * blockBytes + overhead);
+}
+
+TEST(FileStreamTests, FilesThatFitInAStreamAreReadOnce) {
+    for (size_t const numBlocks : {5, 6, 7, 12, 20}) {
+        SCOPED_TRACE(numBlocks);
+        size_t const length = numBlocks * blockFrames - 100;
+        Fixture f(length);
+
+        // One pass from the start, which is always in memory
+        auto head = headAt(0, 4, length);
+        while (head.position < (double) length) {
+            ASSERT_EQ(f.play(head), 0u);
+            f.streamer->service();
+        }
+
+        EXPECT_EQ(f.controls->numFramesRead, length);
+
+        // After that, jumping anywhere is never late
+        for (size_t i = 0; i < 500; ++i) {
+            head = headAt(double(i * 7919 * 13 % length), i % 2 == 0 ? 3 : -3, length);
+            ASSERT_EQ(f.play(head), 0u);
+            f.streamer->service();
+        }
+
+        EXPECT_EQ(f.controls->numFramesRead, length);
         EXPECT_EQ(f.numWrong, 0u);
     }
 }
