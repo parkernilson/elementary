@@ -5,6 +5,7 @@ Tests for the native `Renderer` layer under `runtime/elem/`, using GoogleTest.
 - `NativeRendererTests.cpp` checks the graphs the renderer builds.
 - `PausedRuntimeTests.cpp` checks that nodes use the newest update after many arrive with no audio processing in between, and tests `LatestValue`.
 - `PortTests.cpp` checks that nodes keep their state when the input of a `port` node changes.
+- `SampleBoundsTests.cpp` checks that `sample` and `mc.sample` never read outside of the file.
 
 ## Building and running
 

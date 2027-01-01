@@ -223,6 +223,9 @@ namespace elem
             auto* data = view.data();
             auto size = view.size();
 
+            if (pos < 0.0)
+                return FloatType(0);
+
             auto left = static_cast<size_t>(pos);
             auto right = left + 1;
             auto alpha = pos - (double) left;
@@ -248,6 +251,10 @@ namespace elem
                 size_t const sourceLength = bufferView.size();
 
                 readStop = static_cast<double>(sourceLength) - stopOffset;
+
+                // There's nothing to loop if the start isn't before the end
+                if (shouldLoop && readStart >= readStop)
+                    return;
 
                 // Reinitialize the local copy to match our member instance
                 localFade = gainFade;
