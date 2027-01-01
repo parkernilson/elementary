@@ -223,7 +223,9 @@ namespace elem
 
                 auto ref = resources.get((js::String) val);
 
-                // This needs all of the samples in memory
+                // This only plays from memory. It reads forward during a note, so it could stream, but
+                // it starts again wherever the input time jumps to, which can't be read ahead of.
+                // TODO: Decide whether to stream large files: https://github.com/parkernilson/elementary/issues/24
                 if (ref->isStreamed())
                     return ReturnCode::InvalidPropertyValue();
 

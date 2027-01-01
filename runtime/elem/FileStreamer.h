@@ -116,6 +116,9 @@ namespace elem
                     if (closed)
                         return;
 
+                    if (std::find(items.begin(), items.end(), item) != items.end())
+                        return;
+
                     items.push_back(std::move(item));
                 }
 
