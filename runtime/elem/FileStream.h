@@ -224,6 +224,10 @@ namespace elem
             newStartRegion.push(file->getRegion(startOffset));
         }
 
+        // Anything else that a node needs on the audio thread while it uses this stream. Like the
+        // stream itself, it's never freed there. Set this before the audio thread has the stream.
+        std::shared_ptr<void> nodeData;
+
         //==============================================================================
         // For the audio thread
 

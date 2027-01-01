@@ -404,7 +404,7 @@ TEST(FileStreamTests, NodesThatNeedAllSamplesRejectStreamedFiles) {
         streamer, std::make_unique<TestReader>(TestFile{1000}, std::make_shared<ReaderControls>())));
 
     int id = 1;
-    for (std::string const kind : {"mc.sample", "table", "mc.table", "sampleseq", "sampleseq2", "mc.sampleseq", "mc.sampleseq2", "tapIn", "tapOut"}) {
+    for (std::string const kind : {"table", "mc.table", "sampleseq", "sampleseq2", "mc.sampleseq", "mc.sampleseq2", "tapIn", "tapOut"}) {
         SCOPED_TRACE(kind);
         auto const key = kind.rfind("tap", 0) == 0 ? "name" : "path";
 

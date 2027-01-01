@@ -12,6 +12,7 @@
 #include "elem/NodeRepr.h"
 #include "elem/Renderer.h"
 #include "elem/Runtime.h"
+#include "elem/lib/NodeUtils.h"
 
 // Plays the same file from memory and from disk, and checks that they sound the same
 
@@ -61,15 +62,17 @@ namespace {
             };
 
             auto const node = elem::NodeRepr::createNode(kind, std::move(props), {input(0), input(1)});
-            ASSERT_EQ(renderer.renderGraph({node}).result, elem::ReturnCode::Ok());
+            auto const graph = kind == "mc.sample" ? elem::lib::unpack(node, 2) : std::vector{node};
+            ASSERT_EQ(renderer.renderGraph(graph).result, elem::ReturnCode::Ok());
         }
 
-        // Adds to `output`
+        // Adds to `output`, and to `secondOutput` for the second channel
         void play(size_t numBlocks, Signals const& signals, bool isOnTime = true) {
             for (size_t b = 0; b < numBlocks; ++b) {
                 std::vector<float> gate(blockSize);
                 std::vector<float> rate(blockSize);
                 std::vector<float> block(blockSize);
+                std::vector<float> secondBlock(blockSize);
 
                 for (size_t i = 0; i < blockSize; ++i, ++time) {
                     gate[i] = signals.gate(time);
@@ -77,16 +80,14 @@ namespace {
                 }
 
                 float const* inputs[] {gate.data(), rate.data()};
-                float* outputs[] {block.data()};
+                float* outputs[] {block.data(), secondBlock.data()};
 
                 auto const allocationsBefore = elem::test::numAllocations;
-                runtime->process(inputs, 2, outputs, 1, blockSize, nullptr);
-
-                // The first block takes over the new graph
-                if (b > 0)
-                    numAudioAllocations += elem::test::numAllocations - allocationsBefore;
+                runtime->process(inputs, 2, outputs, 2, blockSize, nullptr);
+                numAudioAllocations += elem::test::numAllocations - allocationsBefore;
 
                 output.insert(output.end(), block.begin(), block.end());
+                secondOutput.insert(secondOutput.end(), secondBlock.begin(), secondBlock.end());
 
                 if (isOnTime)
                     streamer.service();
@@ -114,6 +115,7 @@ namespace {
         std::shared_ptr<elem::Runtime<float>> runtime = std::make_shared<elem::Runtime<float>>(44100.0, blockSize);
         elem::Renderer<float> renderer { runtime };
         std::vector<float> output;
+        std::vector<float> secondOutput;
         size_t time = 0;
         size_t numAudioAllocations = 0;
     };
@@ -135,6 +137,12 @@ namespace {
 
         for (size_t i = 0; i < expected.output.size(); ++i)
             ASSERT_EQ(actual.output[i], expected.output[i]) << "at frame " << i;
+
+        if (expected.kind == "mc.sample")
+            EXPECT_GT(peak(expected.secondOutput), 0.05f);
+
+        for (size_t i = 0; i < expected.secondOutput.size(); ++i)
+            ASSERT_EQ(actual.secondOutput[i], expected.secondOutput[i]) << "at frame " << i << " of the second channel";
     }
 
     struct Scenario {
@@ -193,7 +201,10 @@ namespace {
         streamed.addStreamed(fileLength);
 
         for (auto* player : {&memory, &streamed}) {
-            player->render(scenario.props);
+            // `mc.sample` takes its rate as a property instead of a signal
+            auto props = scenario.props;
+            props.insert({"playbackRate", scenario.signals.rate(0)});
+            player->render(props);
 
             // Load the start offset before the first trigger
             player->streamer.service();
@@ -215,6 +226,10 @@ TEST_P(StreamedPlaybackTests, SampleSoundsTheSame) {
     expectStreamedSoundsTheSame("sample", GetParam());
 }
 
+TEST_P(StreamedPlaybackTests, McSampleSoundsTheSame) {
+    expectStreamedSoundsTheSame("mc.sample", GetParam());
+}
+
 INSTANTIATE_TEST_SUITE_P(Scenarios, StreamedPlaybackTests, testing::ValuesIn(scenarios()), [](auto const& info) {
     return info.param.name;
 });
@@ -226,6 +241,25 @@ TEST_P(ChangingRateTests, SampleSoundsTheSame) {
 INSTANTIATE_TEST_SUITE_P(Scenarios, ChangingRateTests, testing::ValuesIn(changingRates()), [](auto const& info) {
     return info.param.name;
 });
+
+TEST(McSampleStreamingTests, SoundsTheSameWhenTheRateChanges) {
+    Player memory("mc.sample");
+    Player streamed("mc.sample");
+    memory.runtime->addSharedResource("file", inMemory(0, fileLength));
+    streamed.addStreamed(fileLength);
+
+    for (auto* player : {&memory, &streamed}) {
+        for (size_t i = 0; i < 500; ++i) {
+            player->render({{"mode", "loop"}, {"startOffset", 300000.0}, {"playbackRate", 1.0 + 5.0 * std::sin(0.05 * i)}});
+            player->streamer.service();
+            player->play(2, {[](size_t t) { return pulse(t, 40000, 20000); }});
+        }
+    }
+
+    expectSame(streamed, memory);
+    EXPECT_EQ(streamed.takeEvents("streamLate"), 0);
+    EXPECT_EQ(streamed.numAudioAllocations, 0u);
+}
 
 TEST_P(StreamingNodeTests, OffsetsCanChangeWhilePlaying) {
     Player memory(GetParam());
@@ -375,6 +409,6 @@ TEST_P(StreamingNodeTests, CanSwitchBetweenFilesInMemoryAndOnDisk) {
     EXPECT_EQ(names, std::vector<std::string>{"memory"});
 }
 
-INSTANTIATE_TEST_SUITE_P(Nodes, StreamingNodeTests, testing::Values("sample"), [](auto const&) {
-    return "Sample";
+INSTANTIATE_TEST_SUITE_P(Nodes, StreamingNodeTests, testing::Values("sample", "mc.sample"), [](auto const& info) {
+    return std::string(info.param == "sample" ? "Sample" : "McSample");
 });
